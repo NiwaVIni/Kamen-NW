@@ -50,6 +50,8 @@ O instalador baixa o Python 3.12 e o Ollama pelo `winget` se eles ainda não est
 
 Nas próximas vezes, use `iniciar.bat`, que roda em segundo plano com um ícone perto do relógio. O "Sair" desse ícone fecha o assistente.
 
+Quer um ícone de verdade para abrir com dois cliques? Rode `lancador\compilar.bat`. Ele gera o `Kamen NW.exe` (um lançador de ~40 KB, compilado pelo próprio Windows, sem instalar nada) na pasta do assistente. Depois crie um atalho dele na Área de Trabalho. Se o assistente já estiver aberto, o lançador só avisa.
+
 ## Sons e abertura (traga os seus)
 
 **Os sons e o vídeo não vêm no repositório**, porque são trechos de obras com direitos autorais. Sem eles, o assistente funciona do mesmo jeito: usa bipes e uma animação desenhada.

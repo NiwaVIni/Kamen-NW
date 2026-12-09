@@ -2438,6 +2438,16 @@ def mostrar_animacao():
         print("Não consegui abrir a animação:", e)
 
 
+def carregar_whisper(nome):
+    """Usa o modelo ja baixado no PC; so vai a internet se ele ainda nao existir.
+    (Sem isso, a partida ficava presa minutos conferindo atualizacao no Hugging Face.)"""
+    try:
+        return WhisperModel(nome, device="cpu", compute_type="int8", local_files_only=True)
+    except Exception:
+        status(f"Baixando o modelo {nome} (só na primeira vez)...")
+        return WhisperModel(nome, device="cpu", compute_type="int8")
+
+
 def ja_esta_rodando():
     """Impede dois assistentes ao mesmo tempo (o da inicializacao e o do console)."""
     global _trava_instancia
@@ -2476,9 +2486,8 @@ def main():
     registrar_falhas()
     mostrar_animacao()
     status("Carregando modelos (a primeira vez baixa arquivos)...")
-    stt = WhisperModel(WHISPER_MODEL, device="cpu", compute_type="int8")
-    wake_stt = stt if WAKE_MODEL == WHISPER_MODEL else WhisperModel(
-        WAKE_MODEL, device="cpu", compute_type="int8")
+    stt = carregar_whisper(WHISPER_MODEL)
+    wake_stt = stt if WAKE_MODEL == WHISPER_MODEL else carregar_whisper(WAKE_MODEL)
     if BRAIN == "ollama":
         threading.Thread(target=lambda: check_ollama() and warmup_ollama(), daemon=True).start()
     carregar_lembretes()
