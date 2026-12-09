@@ -103,3 +103,7 @@ microfone → detecção de fala → Whisper (local) → comando local?  → exe
 ```
 
 Feito em Python 3.12 com faster-whisper, Ollama, edge-tts, sounddevice, PyAV, pystray, keyboard e uiautomation.
+
+## Licença
+
+Código sob a licença MIT (veja `LICENSE`): pode usar, modificar e distribuir, mantendo o aviso de autoria. Os sons e vídeos que você colocar são seus e não fazem parte da licença.
