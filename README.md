@@ -16,6 +16,7 @@ O reconhecimento de voz (Whisper) e o "cérebro" (Ollama) rodam **no seu computa
 | "abra o Bloco de Notas e escreva olá, tudo bem" | abre o app e digita o texto |
 | "pesquise bolo de cenoura", "no Chrome, pesquise…" | abre a pesquisa numa nova guia |
 | "toca lo-fi no YouTube" | abre o YouTube já pesquisando |
+| "toque minhas músicas no Spotify", "toque Queen no Spotify", "dê play" | abre as músicas curtidas ou a busca no app do Spotify e dá play |
 | "quais guias estão abertas?", "fecha a guia do YouTube" | lê e fecha guias do navegador |
 | "quais são meus favoritos?" | lê os favoritos do navegador |
 | "aumenta o volume", "pausa a música" | volume e mídia |

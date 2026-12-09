@@ -809,6 +809,61 @@ def primeiro_video(consulta):
         return None
 
 
+def _spotify_dar_play():
+    """Depois de abrir uma pagina no app do Spotify, clica no botao verde 'Tocar ...'
+    (via uiautomation); se nao achar, aperta a tecla de midia play."""
+    time.sleep(4)
+    titulo_spotify = None
+    try:
+        for hwnd, titulo, exe in janelas_abertas():
+            if exe.lower() == "spotify.exe" and titulo:
+                titulo_spotify = titulo
+                import uiautomation as auto
+                raiz = auto.ControlFromHandle(hwnd)
+                for c, _ in auto.WalkControl(raiz, maxDepth=25):
+                    nome = (c.Name or "").strip()
+                    if c.ControlTypeName == "ButtonControl" and re.match(r"(?:Tocar|Reproduzir)\s+\S", nome):
+                        c.Click(simulateMove=False)
+                        return
+                break
+    except Exception as e:
+        print("Spotify: não achei o botão de tocar:", e)
+    # O Spotify nao expoe os botoes; o titulo da janela e 'Spotify...' quando esta parado
+    # e 'Artista - Musica' quando toca. So aperta play se estiver parado (senao pausaria).
+    if titulo_spotify is None or titulo_spotify.lower().startswith("spotify"):
+        tecla("play")
+
+
+def comando_spotify(n):
+    """'toque minhas musicas no Spotify', 'de play no Spotify', 'toque Queen no Spotify'."""
+    if not re.search(r"\be?spotif\w*|\bspot fai\b", n):
+        return None
+    if not re.search(r"\b(?:to[cq]\w*|reproduz\w*|play|deplay|coloc\w*|bot\w*|ouvir|escutar|poe|ponha)\b", n):
+        return None
+    q = re.sub(r"\s*\b(?:(?:no|na|do|pelo)\s+)?(?:(?:aplicativo|app)\s+(?:do\s+)?)?e?spotif\w*\b", " ", n)
+    anterior = None
+    while anterior != q:
+        anterior = q
+        q = q.strip()
+        q = re.sub(r"^(?:que|por favor|pode|voce pode|quero|eu quero|de|da|dar|aperta|aperte)\s+", "", q)
+        q = re.sub(r"^(?:deplay|play|to[cq]\w*|reproduz\w*|coloc\w*|bot\w*|ouvir|escutar|poe|ponha)(?:\s+|$)", "", q)
+        q = re.sub(r"^(?:no|na|nas|nos|em|a|o|as|os|um|uma)\s+", "", q)
+        q = re.sub(r"\s+(?:pra mim|para mim|por favor|ai|agora|no aplicativo|no app)$", "", q)
+    q = q.strip()
+    if q in {"", "musica", "musicas", "minha musica", "minhas musicas", "musicas curtidas",
+             "minhas musicas curtidas", "curtidas", "minhas curtidas", "minha playlist"}:
+        uri, fala = "spotify:collection:tracks", "Tocando suas músicas curtidas no Spotify."
+    else:
+        uri, fala = "spotify:search:" + urllib.parse.quote(q), f"Tocando {q} no Spotify."
+    try:
+        os.startfile(uri)
+    except Exception as e:
+        print("Spotify: falha ao abrir", uri, e)
+        return "Não consegui abrir o Spotify."
+    threading.Thread(target=_spotify_dar_play, daemon=True).start()
+    return fala
+
+
 def comando_youtube(n):
     """'toque X', 'toque X no YouTube', 'abra no YouTube X', 'procure video de X no YouTube'..."""
     tem_yt = re.search(r"\byou ?tub\w*|\biutub\w*", n)
@@ -1712,7 +1767,8 @@ def comando_midia(n):
         tecla("mudo")
         return ""
     if re.fullmatch(r"(?:pausa\w*|pause|para a musica|parar a musica|pare a musica|"
-                    r"continu\w*(?: a musica)?|play|despausa\w*|volta a tocar)", n):
+                    r"continu\w*(?: a musica)?|play|despausa\w*|volta a tocar|"
+                    r"(?:de|da|dar|aperta|aperte) play|deplay|de pause|da pause)", n):
         tecla("play")
         return ""
     if re.fullmatch(r"(?:proxima(?: musica| faixa)?|pula(?:r)?(?: a)?(?: musica)?|pule(?: a musica)?|avanca\w*)", n):
@@ -2067,6 +2123,10 @@ def local_command(text):
         return "Encerrando. Até logo."
 
     r = alexa_command(t, n)
+    if r is not None:
+        return r
+
+    r = comando_spotify(n)
     if r is not None:
         return r
 
