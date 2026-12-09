@@ -1,0 +1,17 @@
+venv/
+__pycache__/
+*.log
+lembretes.json
+notas.json
+notas.txt
+backup/
+dist/
+build/
+*.spec
+# sons e videos: cada um usa os seus (direitos autorais)
+sons/**/*.wav
+sons/**/*.mp3
+sons/**/*.mp4
+sons/**/*.m4a
+sons/**/*.ogg
+sons/**/*.flac

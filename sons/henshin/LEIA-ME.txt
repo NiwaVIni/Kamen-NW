@@ -1,0 +1,3 @@
+Coloque aqui os sons de ativacao (wav/mp3), ou rode preparar-henshins.bat
+para gerar a partir dos audios em %USERPROFILE%\Music\Rider.
+Um deles e sorteado a cada "Henshin". O som do "Castoff" fica em sons\castoff.wav.

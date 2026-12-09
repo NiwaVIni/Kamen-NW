@@ -1,0 +1,8 @@
+numpy
+sounddevice
+keyboard
+faster-whisper
+edge-tts
+pystray
+pillow
+uiautomation

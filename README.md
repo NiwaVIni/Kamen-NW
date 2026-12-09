@@ -1,0 +1,105 @@
+# Assistente Henshin: assistente de voz gratuito para Windows
+
+Um assistente de voz estilo Alexa que roda no seu PC, em português do Brasil, sem pagar nada e sem enviar sua voz para a nuvem.
+
+- Você diz **"Henshin"** e ele fica ativo. Daí em diante, cada frase é um comando, sem repetir a palavra.
+- Você diz **"Castoff"** e ele volta a esperar.
+- A cada ativação ele toca um som de transformação sorteado da sua coleção e mostra uma abertura na tela.
+
+O reconhecimento de voz (Whisper) e o "cérebro" (Ollama) rodam **no seu computador**. Só a voz que responde (edge-tts) usa a internet.
+
+## O que ele faz
+
+| Diga… | O que acontece |
+|---|---|
+| "abra o Spotify", "abrir a calculadora" | abre qualquer app do Menu Iniciar |
+| "abra o Bloco de Notas e escreva olá, tudo bem" | abre o app e digita o texto |
+| "pesquise bolo de cenoura", "no Chrome, pesquise…" | abre a pesquisa numa nova guia |
+| "toca lo-fi no YouTube" | abre o YouTube já pesquisando |
+| "quais guias estão abertas?", "fecha a guia do YouTube" | lê e fecha guias do navegador |
+| "quais são meus favoritos?" | lê os favoritos do navegador |
+| "aumenta o volume", "pausa a música" | volume e mídia |
+| "timer de 10 minutos", "alarme às 7", "me lembra de…" | timers, alarmes e lembretes |
+| "anota comprar pão", "lê minhas notas" | anotações |
+| "como está o tempo?" | previsão do tempo |
+| "quem foi Santos Dumont?" | resumo da Wikipédia |
+| "que horas são?", "que dia é hoje?" | hora e data |
+| qualquer outra pergunta | conversa com o modelo local (Ollama) |
+
+Ações destrutivas (apagar arquivos, enviar mensagens, comprar) **não** são feitas.
+
+## Requisitos
+
+- Windows 10 ou 11
+- Microfone
+- Cerca de 4 GB livres (modelos de voz e de conversa)
+- 8 GB de RAM ou mais recomendados
+
+O instalador baixa o Python 3.12 e o Ollama pelo `winget` se eles ainda não estiverem instalados.
+
+## Instalação
+
+1. Baixe o projeto: botão verde **Code → Download ZIP**. Depois extraia o ZIP.
+2. Dê dois cliques em **`instalar.bat`**.
+   - Ele copia tudo para `%USERPROFILE%\AssistenteVoz`, cria o ambiente Python, instala as dependências e baixa o modelo `qwen2.5:3b` (cerca de 2 GB).
+   - No final, ele pergunta se o assistente deve iniciar junto com o Windows.
+   - Se ele instalar o Python, feche a janela e rode `instalar.bat` de novo.
+3. Na primeira vez, abra **`iniciar-com-console.bat`** na pasta `%USERPROFILE%\AssistenteVoz`. Ele baixa o modelo do Whisper e mostra o que está ouvindo.
+4. Quando aparecer `Pronto. Diga "Henshin"…`, é só falar.
+
+Nas próximas vezes, use `iniciar.bat`, que roda em segundo plano com um ícone perto do relógio. O "Sair" desse ícone fecha o assistente.
+
+## Sons e abertura (traga os seus)
+
+**Os sons e o vídeo não vêm no repositório**, porque são trechos de obras com direitos autorais. Sem eles, o assistente funciona do mesmo jeito: usa bipes e uma animação desenhada.
+
+Para personalizar:
+
+- **Sons de ativação (sorteados):** coloque seus áudios (mp3, wav, m4a…) em `%USERPROFILE%\Music\Rider` e rode **`preparar-henshins.bat`**.
+  - Ele recorta o trecho mais forte de cada áudio, iguala o volume e salva em `sons\henshin\`.
+  - A cada "Henshin" toca um diferente, sem repetir até passar por todos.
+  - Para escolher o trecho na mão, edite `CORTES` em `preparar_henshins.py`.
+- **Som do "Castoff":** salve como `sons\castoff.wav` (ou .mp3).
+- **Abertura em vídeo:** rode o comando abaixo.
+
+  ```
+  venv\Scripts\python preparar_abertura.py --video "C:\caminho\do\video.mp4" --inicio 10 --fim 14
+  ```
+
+  Ele gera `sons\abertura.mp4`, que toca quando o assistente liga. Um clique pula a abertura.
+
+## Configuração
+
+Tudo fica no topo de `assistente.py`:
+
+| Opção | Para quê |
+|---|---|
+| `WAKE_WORDS` / `STOP_WORDS` | trocar "Henshin" e "Castoff" por outras palavras |
+| `VOZ` | `pt-BR-FranciscaNeural` (feminina) ou `pt-BR-AntonioNeural` (masculina) |
+| `OLLAMA_MODEL` | `qwen2.5:7b` se o PC for forte |
+| `WHISPER_MODEL` | `base` (mais rápido) ou `medium` (mais preciso) |
+| `MIC_DEVICE` | número do microfone (veja `testar-microfone.bat`) |
+| `HOTKEY` | atalho de teclado que ativa sem falar (padrão `ctrl+alt+space`) |
+| `ABERTURA` | `"video"` ou `"desenho"` |
+
+## Problemas comuns
+
+- **Não reconhece "Henshin":**
+  - Rode `testar-microfone.bat`. Ele mostra o microfone, o volume e o que o Whisper entendeu.
+  - Ajuste `SILENCE_RMS`, `MIC_DEVICE` ou `WAKE_MATCH`.
+- **Voz robótica:** a voz natural falhou e ele caiu na voz do Windows.
+  - Rode `testar-voz.bat`.
+  - Se precisar, rode `atualizar-voz.bat`.
+- **Fechou sozinho:** veja `%USERPROFILE%\AssistenteVoz\falhas.log` e `assistente.log`.
+- **Gerar um .exe:** `criar_executavel.bat`. É experimental; `iniciar.bat` é o caminho confiável.
+
+## Como funciona
+
+```
+microfone → detecção de fala → Whisper (local) → comando local?  → executa
+                                               ↘ senão → Ollama (local) → resposta
+                                                                    ↓
+                                                     edge-tts (ou voz do Windows) fala
+```
+
+Feito em Python 3.12 com faster-whisper, Ollama, edge-tts, sounddevice, PyAV, pystray, keyboard e uiautomation.
