@@ -6,7 +6,7 @@ Um assistente de voz estilo Alexa que roda no seu PC, em português do Brasil, s
 - Você diz **"Castoff"** e ele volta a esperar.
 - A cada ativação ele toca um som de transformação sorteado da sua coleção e mostra uma abertura na tela.
 
-O reconhecimento de voz (Whisper) e o "cérebro" (Ollama) rodam **no seu computador**. Só a voz que responde (edge-tts) usa a internet.
+O reconhecimento de voz (Whisper) e o "cérebro" (Ollama) rodam **no seu computador**. Usam a internet: a voz que responde (edge-tts, que recebe o texto da resposta) e os comandos que consultam algo, como previsão do tempo, Wikipédia, notícias e pesquisas.
 
 ## O que ele faz
 
@@ -27,9 +27,19 @@ O reconhecimento de voz (Whisper) e o "cérebro" (Ollama) rodam **no seu computa
 | "que horas são?", "que dia é hoje?" | hora e data |
 | "bota o OBS e o Discord pra funcionar", "o som tá muito alto" | entende pedidos em linguagem livre, até vários de uma vez |
 | "abra a calculadora e clique no cinco" | clica em botões da janela que está na frente |
+| "vamos conversar" … "chega de papo" | modo conversa: papo livre, como um amigo (veja abaixo) |
 | qualquer outra pergunta | conversa com o modelo local (Ollama) |
 
 Antes de clicar em botões sensíveis (enviar, apagar, comprar, confirmar…), ele pergunta e só continua se você disser "sim". Pedidos livres passam por um modelo pequeno, que pode se enganar.
+
+## Modo conversa
+
+Diga **"vamos conversar"** e ele passa a bater papo, lembrando do que foi dito. Diga **"chega de papo"** para voltar aos comandos. Comandos diretos ("abre o Discord") continuam funcionando no meio do papo.
+
+- **Modelo maior (opcional):** rode `ollama pull qwen2.5:7b` (cerca de 5 GB). Ele é usado só no papo e exige placa NVIDIA com uns 4 GB de memória livre. Sem ele, ou com OBS ou jogo aberto, o papo usa o modelo leve.
+- **Fatos:** quando você pergunta um fato, ele procura o assunto na Wikipédia e no Google Notícias antes de responder. Mesmo assim, pode errar.
+- **Memória:** no fim do papo, ele guarda gostos e fatos que você contou em `memoria.json`, só no seu PC. Esse texto influencia as respostas, que são enviadas à voz online. Diga "o que você sabe sobre mim?", "esquece isso" ou "esquece tudo". Para desligar, use `CONVERSA_APRENDE = False`.
+- **Interromper a fala:** `ctrl+alt+space`.
 
 ## Requisitos
 
@@ -82,6 +92,7 @@ Tudo fica no topo de `assistente.py`:
 | `WAKE_WORDS` / `STOP_WORDS` | trocar "Henshin" e "Castoff" por outras palavras |
 | `VOZ` | `pt-BR-FranciscaNeural` (feminina) ou `pt-BR-AntonioNeural` (masculina) |
 | `OLLAMA_MODEL` | `qwen2.5:7b` se o PC for forte |
+| `CONVERSA_MODEL` | modelo usado no modo conversa |
 | `WHISPER_MODEL` | `base` (mais rápido) ou `medium` (mais preciso) |
 | `MIC_DEVICE` | número do microfone (veja `testar-microfone.bat`) |
 | `HOTKEY` | atalho de teclado que ativa sem falar (padrão `ctrl+alt+space`) |

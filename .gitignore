@@ -3,6 +3,7 @@ __pycache__/
 *.log
 lembretes.json
 notas.json
+memoria.json*
 notas.txt
 backup/
 dist/
