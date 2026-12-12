@@ -25,9 +25,11 @@ O reconhecimento de voz (Whisper) e o "cérebro" (Ollama) rodam **no seu computa
 | "como está o tempo?" | previsão do tempo |
 | "quem foi Santos Dumont?" | resumo da Wikipédia |
 | "que horas são?", "que dia é hoje?" | hora e data |
+| "bota o OBS e o Discord pra funcionar", "o som tá muito alto" | entende pedidos em linguagem livre, até vários de uma vez |
+| "abra a calculadora e clique no cinco" | clica em botões da janela que está na frente |
 | qualquer outra pergunta | conversa com o modelo local (Ollama) |
 
-Ações destrutivas (apagar arquivos, enviar mensagens, comprar) **não** são feitas.
+Antes de clicar em botões sensíveis (enviar, apagar, comprar, confirmar…), ele pergunta e só continua se você disser "sim". Pedidos livres passam por um modelo pequeno, que pode se enganar.
 
 ## Requisitos
 
@@ -100,7 +102,7 @@ Tudo fica no topo de `assistente.py`:
 
 ```
 microfone → detecção de fala → Whisper (local) → comando local?  → executa
-                                               ↘ senão → Ollama (local) → resposta
+                                               ↘ senão → Ollama (local) → ações ou resposta
                                                                     ↓
                                                      edge-tts (ou voz do Windows) fala
 ```

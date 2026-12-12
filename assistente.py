@@ -52,7 +52,8 @@ from faster_whisper import WhisperModel
 # ----------------------------- CONFIGURACOES -----------------------------
 BRAIN = "ollama"                  # "ollama" (gratuito, local) ou "claude" (exige plano Pro/Max)
 OLLAMA_MODEL = "qwen2.5:3b"       # PCs fortes podem usar "qwen2.5:7b"
-OLLAMA_URL = "http://localhost:11434/api/chat"
+OLLAMA_URL = "http://127.0.0.1:11434/api/chat"
+OLLAMA_TIMEOUT = 90                # segundos esperando o modelo (a 1a vez carrega da memoria)
 MAX_TURNS = 6                     # quantas trocas recentes o assistente lembra
 
 WAKE_WORDS = ["henshin", "renshin", "renchin", "renchim", "henchin", "henchim"]  # variacoes de como o Whisper escuta
@@ -138,8 +139,8 @@ SYSTEM_PROMPT = (
     "Escreva números pequenos por extenso. Responda em no máximo duas frases, "
     "sem markdown, listas ou emojis, porque sua resposta será lida em voz alta. "
     "Se não souber algo, diga isso com honestidade. "
-    "Você só conversa: não consegue abrir, fechar, ligar, desligar nem mexer em nada no computador. "
-    "Nunca diga que fez uma ação. Se pedirem uma ação, diga que ainda não sabe fazer isso."
+    "Nesta resposta você só conversa: outra parte do programa executa as ações no computador. "
+    "Nunca diga que fez uma ação. Se parecer um pedido de ação, peça para a pessoa repetir de outro jeito."
 )
 # -------------------------------------------------------------------------
 
@@ -517,7 +518,7 @@ def is_stop_word(texto):
 
 # --------------------------- COMANDOS LOCAIS ----------------------------
 START_APPS = []  # (nome, AppID) lidos do Menu Iniciar do Windows
-RE_ABRIR = (r"(?:abrir|abra|abre|abri|abro|iniciar|inicie|inicia|executar|execute|executa|"
+RE_ABRIR = (r"(?:abrir|abra|abram|abre|abri|abro|iniciar|inicie|inicia|executar|execute|executa|"
             r"rodar|rode|roda|acessar|acesse|acessa|entrar no|entre no|entra no|entrar na|entre na|entra na)")
 RE_ESCREVER = r"(?:escrever|escreva|escreve|digitar|digite|digita)"
 RE_PESQUISAR = r"(?:pesquisar|pesquise|pesquisa|buscar|busque|procurar|procure)"
@@ -816,7 +817,7 @@ def _spotify_dar_play():
     titulo_spotify = None
     try:
         for hwnd, titulo, exe in janelas_abertas():
-            if exe.lower() == "spotify.exe" and titulo:
+            if exe.lower() == "spotify" and titulo:  # janelas_abertas devolve o nome sem .exe
                 titulo_spotify = titulo
                 import uiautomation as auto
                 raiz = auto.ControlFromHandle(hwnd)
@@ -849,18 +850,22 @@ def comando_spotify(n):
         q = re.sub(r"^(?:deplay|play|to[cq]\w*|reproduz\w*|coloc\w*|bot\w*|ouvir|escutar|poe|ponha)(?:\s+|$)", "", q)
         q = re.sub(r"^(?:no|na|nas|nos|em|a|o|as|os|um|uma)\s+", "", q)
         q = re.sub(r"\s+(?:pra mim|para mim|por favor|ai|agora|no aplicativo|no app)$", "", q)
-    q = q.strip()
+    m = re.search(r"\bplaylists?\s+(?:(?:de|do|da|dos|das|chamada)\s+)?(.+)$", q)
+    if m:
+        q = m.group(1)  # "da minha biblioteca e a playlist animes" -> "animes"
+    q = re.sub(r"^(?:the play|minha biblioteca)\b\s*", "", q).strip()
     if q in {"", "musica", "musicas", "minha musica", "minhas musicas", "musicas curtidas",
              "minhas musicas curtidas", "curtidas", "minhas curtidas", "minha playlist"}:
         uri, fala = "spotify:collection:tracks", "Tocando suas músicas curtidas no Spotify."
     else:
-        uri, fala = "spotify:search:" + urllib.parse.quote(q), f"Tocando {q} no Spotify."
+        uri, fala = "spotify:search:" + urllib.parse.quote(q), f"Procurei {q} no Spotify."
     try:
         os.startfile(uri)
     except Exception as e:
         print("Spotify: falha ao abrir", uri, e)
         return "Não consegui abrir o Spotify."
-    threading.Thread(target=_spotify_dar_play, daemon=True).start()
+    if uri == "spotify:collection:tracks":  # na busca, o play retomaria outra musica
+        threading.Thread(target=_spotify_dar_play, daemon=True).start()
     return fala
 
 
@@ -2101,6 +2106,9 @@ def local_command(text):
             if recusa:
                 return "Tudo bem, não vou fazer isso."
             # outra coisa: cancela a confirmacao e trata como comando novo (segue abaixo)
+        if p["tipo"] == "confirmar_acao" and not recusa:
+            if re.match(r"^(?:sim|pode|confirm\w*|tenho|claro|isso|ok)\b", n):
+                return p["funcao"]()
         if p["tipo"] == "pesquisar_app":
             if re.match(r"^(?:sim|pode|quero|claro|isso|por favor|ok|beleza|pesquisa|pesquise|manda)\b", n):
                 return pesquisar(p["alvo"] + " download")
@@ -2244,30 +2252,399 @@ def local_command(text):
 
 
 # ------------------------------- CEREBROS -------------------------------
+# ---- v5.0: o modelo escolhe ACOES; o programa confere e executa ----
+ACOES = ["abrir", "abrir_site", "fechar", "pesquisar_internet", "tocar_youtube", "tocar_spotify",
+         "midia", "volume", "escrever", "clicar", "tecla", "lembrete", "anotar", "previsao_tempo",
+         "responder", "ignorar"]
+MAX_ACOES = 5
+
+PROMPT_ACOES = (
+    "Você controla um computador Windows por voz, em português do Brasil. Transforme o pedido em uma lista "
+    "de ações, na ordem. O texto vem de reconhecimento de voz e pode ter erros. Responda só com o JSON.\n"
+    "Ações (alvo e texto ficam vazios quando não se aplicam):\n"
+    "abrir: programa, pasta ou arquivo em alvo. abrir_site: site em alvo. fechar: programa em alvo.\n"
+    "pesquisar_internet: assunto em texto. tocar_youtube: música ou vídeo em texto. "
+    "tocar_spotify: música, artista ou playlist em texto (vazio = músicas curtidas).\n"
+    "midia: alvo é pausar, continuar, proxima ou anterior. volume: alvo é aumentar, diminuir, mudo ou um número de 0 a 100.\n"
+    "escrever: texto a digitar, programa em alvo (vazio = janela atual). clicar: nome do botão ou item em alvo.\n"
+    "tecla: alvo é copiar, colar, recortar, desfazer, refazer, salvar, selecionar tudo, esc, tab ou enter.\n"
+    "lembrete: em texto, o pedido inteiro com o horário. anotar: em texto, o que anotar. previsao_tempo.\n"
+    "responder: para perguntas e conversa. ignorar: frase sem sentido ou conversa com outra pessoa.\n"
+    "Use só nomes que a pessoa falou; nunca invente programas. Na dúvida se é um pedido, use ignorar."
+)
+
+EXEMPLOS_ACOES = [
+    ("Abram Spotify.", [("abrir", "Spotify", "")]),
+    ("dá uma olhada na previsão e depois põe Legião Urbana no Spotify",
+     [("previsao_tempo", "", ""), ("tocar_spotify", "", "Legião Urbana")]),
+    ("preciso do bloco de notas com a frase comprar leite",
+     [("escrever", "bloco de notas", "comprar leite")]),
+    ("Coisa. E a gente... Outro.", [("ignorar", "", "")]),
+    ("não quero mais o Discord aberto e deixa o som em trinta", [("fechar", "Discord", ""), ("volume", "30", "")]),
+    ("por que o céu é azul?", [("responder", "", "")]),
+    ("tá baixinho, não escuto nada", [("volume", "aumentar", "")]),
+    ("esse barulho tá forte demais", [("volume", "diminuir", "")]),
+    ("enjoei dessa faixa, quero a seguinte", [("midia", "proxima", "")]),
+    ("será que faz sol no domingo?", [("previsao_tempo", "", "")]),
+    ("preciso lembrar de ligar pra minha mãe daqui a duas horas",
+     [("lembrete", "", "ligar pra minha mãe daqui a duas horas")]),
+    ("anota aí que a senha do portão mudou", [("anotar", "", "a senha do portão mudou")]),
+    ("inicia o Chrome, fecha o OBS e abaixa o som",
+     [("abrir", "Chrome", ""), ("fechar", "OBS", ""), ("volume", "diminuir", "")]),
+    ("aperta o botão configurações", [("clicar", "configurações", "")]),
+    ("Pincuadro.", [("ignorar", "", "")]),
+    ("boa noite, tudo bem com você?", [("responder", "", "")]),
+]
+
+
+def _json_acoes(lista):
+    return json.dumps({"acoes": [{"acao": a, "alvo": b, "texto": c} for a, b, c in lista]}, ensure_ascii=False)
+
+
+ESQUEMA_ACOES = {
+    "type": "object", "required": ["acoes"],
+    "properties": {"acoes": {"type": "array", "minItems": 1, "maxItems": MAX_ACOES, "items": {
+        "type": "object", "required": ["acao", "alvo", "texto"],
+        "properties": {"acao": {"type": "string", "enum": ACOES},
+                       "alvo": {"type": "string"}, "texto": {"type": "string"}}}}},
+}
+
+
+def chamar_ollama(mensagens, max_tokens, formato=None, temperatura=0.4):
+    """Uma chamada ao Ollama. Religa se estiver desligado; se a placa de video falhar
+    (erro 500, falta de memoria), repete no processador. Devolve o texto ou None."""
+    so_cpu = False
+    for tentativa in range(3):
+        opcoes = {"temperature": temperatura, "num_predict": max_tokens, "num_ctx": 4096}
+        if so_cpu:
+            opcoes["num_gpu"] = 0
+        corpo = {"model": OLLAMA_MODEL, "stream": False, "messages": mensagens,
+                 "keep_alive": "30m", "options": opcoes}
+        if formato:
+            corpo["format"] = formato
+        req = urllib.request.Request(OLLAMA_URL, data=json.dumps(corpo).encode("utf-8"),
+                                     headers={"Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=OLLAMA_TIMEOUT) as r:
+                return json.loads(r.read())["message"]["content"].strip()
+        except urllib.error.HTTPError as e:
+            print("Erro do Ollama:", e, e.read()[:300])
+            if e.code < 500 or so_cpu:
+                return None
+            status("a placa de vídeo falhou; tentando no processador...")
+            so_cpu = True
+        except (urllib.error.URLError, TimeoutError, OSError, KeyError, ValueError) as e:
+            print("Erro do Ollama:", e)
+            if ollama_no_ar() or not check_ollama():
+                return None  # no ar mas travado/lento: nao adianta insistir agora
+    return None
+
+
+OLLAMA_FORA = "Meu modelo de conversa não respondeu. Os comandos diretos, como abrir programas, continuam funcionando."
+
+
 def ask_ollama(text):
+    """So conversa (a acao 'responder')."""
+    reply = chamar_ollama([{"role": "system", "content": SYSTEM_PROMPT}] + history[-2 * MAX_TURNS:]
+                          + [{"role": "user", "content": text}], 150)
+    if not reply:
+        return OLLAMA_FORA
     history.append({"role": "user", "content": text})
-    payload = {
-        "model": OLLAMA_MODEL,
-        "stream": False,
-        "messages": [{"role": "system", "content": SYSTEM_PROMPT}] + history[-2 * MAX_TURNS:],
-        "keep_alive": "30m",
-        "options": {"temperature": 0.4, "num_predict": 150},
-    }
-    req = urllib.request.Request(
-        OLLAMA_URL, data=json.dumps(payload).encode("utf-8"),
-        headers={"Content-Type": "application/json"},
-    )
-    try:
-        with urllib.request.urlopen(req, timeout=120) as r:
-            reply = json.loads(r.read())["message"]["content"].strip()
-    except (urllib.error.URLError, TimeoutError, KeyError, ValueError) as e:
-        history.pop()
-        print("Erro do Ollama:", e)
-        if not ollama_no_ar() and check_ollama():
-            return ask_ollama(text)  # religou: tenta de novo uma vez
-        return "Não consegui falar com o Ollama. Ele está instalado e rodando?"
     history.append({"role": "assistant", "content": reply})
     return reply
+
+
+def planejar(text):
+    """Pede ao modelo a lista de acoes. [] se nao entendeu; None se o Ollama falhou."""
+    msgs = [{"role": "system", "content": PROMPT_ACOES}]
+    for frase, acoes in EXEMPLOS_ACOES:
+        msgs += [{"role": "user", "content": frase}, {"role": "assistant", "content": _json_acoes(acoes)}]
+    msgs.append({"role": "user", "content": text})
+    bruto = chamar_ollama(msgs, 300, ESQUEMA_ACOES, temperatura=0)
+    if bruto is None:
+        return None
+    try:
+        acoes = json.loads(bruto)["acoes"]
+        return [corrigir_acao({k: str(a.get(k, "")).strip() for k in ("acao", "alvo", "texto")}, text)
+                for a in acoes if a.get("acao") in ACOES][:MAX_ACOES]
+    except (ValueError, KeyError, TypeError, AttributeError):
+        print("Plano inválido:", bruto[:200])
+        return []
+
+
+def corrigir_acao(a, frase):
+    """Regras fixas para os enganos comuns do modelo pequeno."""
+    n = normalize(frase)
+    if a["acao"] == "clicar" and not re.search(r"\b(?:cli[cq]\w*|apert\w*|botao|selecion\w*|marc\w*|escolh\w*)\b", n):
+        alvo = a["alvo"] or a["texto"]
+        if normalize(alvo) in TECLAS:
+            return {"acao": "tecla", "alvo": alvo, "texto": ""}
+        if foi_falado(alvo, frase) and find_app(alvo):
+            return {"acao": "abrir", "alvo": alvo, "texto": ""}
+        return {"acao": "ignorar", "alvo": "", "texto": ""}  # ninguem pediu clique: era ruido
+    if a["acao"] == "midia" and re.search(r"\bpaus\w*\b", n):
+        return {"acao": "midia", "alvo": "pausar", "texto": ""}
+    return a
+
+
+def foi_falado(alvo, frase):
+    """O nome escolhido pelo modelo aparece mesmo (ou soa parecido) na frase?
+    Impede que ele invente um programa a partir de ruido."""
+    palavras = normalize(frase).split()
+    juntas = palavras + [a + b for a, b in zip(palavras, palavras[1:])]
+    sons = [fonetico(p) for p in juntas]
+    partes = [p for p in normalize(alvo).split() if len(p) >= 3 and p not in {"dos", "das", "the", "com"}]
+    partes = partes or normalize(alvo).split()
+    if not partes:
+        return False
+    achou = 0
+    for p in partes:
+        som = fonetico(p)  # nome curto (OBS) so vale se soar igual; senao "os" viraria OBS
+        achou += p in palavras or any(
+            s == som if len(som) < 4 else SequenceMatcher(None, som, s).ratio() >= 0.75 for s in sons if s)
+    return achou * 2 >= len(partes)
+
+
+TECLAS = {"copiar": "ctrl+c", "colar": "ctrl+v", "recortar": "ctrl+x", "desfazer": "ctrl+z", "refazer": "ctrl+y",
+          "salvar": "ctrl+s", "selecionar tudo": "ctrl+a", "esc": "esc", "tab": "tab", "enter": "enter"}
+# Clicar nisto muda algo que nao da para desfazer: pede confirmacao antes.
+RE_CLIQUE_SENSIVEL = (r"\b(?:envi\w*|mand\w*|apag\w*|exclu\w*|delet\w*|remov\w*|compr\w*|pag\w*|public\w*|post\w*|"
+                      r"confirm\w*|finaliz\w*|assin\w*|transfer\w*|desinstal\w*|format\w*|limp\w*|esvazi\w*|"
+                      r"send|delete|remove|buy|pay|purchase|checkout|publish|submit|uninstall|empty|discard|descart\w*|"
+                      r"aceit\w*|accept|agree|concord\w*|autoriz\w*|allow|permit\w*|sim|yes|ok)\b")
+TIPOS_CLICAVEIS = {"ButtonControl", "HyperlinkControl", "MenuItemControl", "ListItemControl", "TabItemControl",
+                   "CheckBoxControl", "RadioButtonControl", "TreeItemControl", "ComboBoxControl", "EditControl",
+                   "SplitButtonControl"}
+
+
+def achar_controle(nome, limite=5):
+    """Procura na janela em foco um botao/item com esse nome. (controle, nome_real) ou None."""
+    if uiautomation is None:
+        return None
+    alvo, melhor, pontos = normalize(nome), None, 0.0
+    if not alvo:
+        return None
+    fim = time.time() + limite
+    raiz = uiautomation.ControlFromHandle(ctypes.windll.user32.GetForegroundWindow())
+    for c, _ in uiautomation.WalkControl(raiz, maxDepth=40):
+        if time.time() > fim:
+            break
+        try:
+            if c.ControlTypeName not in TIPOS_CLICAVEIS or not c.Name:
+                continue
+            n = normalize(c.Name)
+            if not n or c.IsOffscreen or not c.IsEnabled:
+                continue
+        except Exception:
+            continue
+        if n == alvo:
+            return c, c.Name
+        p = 0.9 if re.search(r"\b" + re.escape(alvo) + r"\b", n) and len(n) < 60 \
+            else SequenceMatcher(None, alvo, n).ratio()
+        if p > pontos:
+            melhor, pontos = (c, c.Name), p
+    return melhor if pontos >= 0.8 else None
+
+
+def clicar_em(nome, confirmado=False):
+    achado = achar_controle(nome)
+    if not achado:
+        return f"Não achei {nome} na janela que está na frente."
+    controle, real = achado
+    real = re.sub(r"\s+", " ", real).strip()[:60]
+    if not confirmado and re.search(RE_CLIQUE_SENSIVEL, normalize(real) + " " + normalize(nome)):
+        return pedir_confirmacao(lambda: clicar_em(nome, True), f"clicar em {real}")
+    controle.Click(simulateMove=False)
+    return f"Cliquei em {real}."
+
+
+def pedir_confirmacao(funcao, frase):
+    pendente.clear()
+    pendente.update({"tipo": "confirmar_acao", "funcao": funcao, "frase": frase, "quando": time.time()})
+    return f"Tem certeza que quer {frase}? Diga sim para confirmar."
+
+
+def apertar_tecla(nome):
+    combo = TECLAS.get(normalize(nome))
+    if not combo:
+        return f"Não conheço a tecla {nome}."
+    if combo == "enter":  # pode enviar mensagem ou formulario
+        return pedir_confirmacao(lambda: keyboard.send("enter") or "Pronto.", "apertar enter")
+    keyboard.send(combo)
+    return "Pronto."
+
+
+def executar_acao(a, frase):
+    """Executa UMA acao do plano usando as funcoes que ja existem. '' = feito sem falar nada."""
+    acao, alvo, texto = a["acao"], a["alvo"], a["texto"]
+    conteudo = texto or alvo
+    if acao == "ignorar":
+        return ""
+    if acao == "responder":
+        return ask_ollama(frase)
+    if acao == "previsao_tempo":
+        return previsao(normalize(frase))
+    if acao in {"abrir", "abrir_site", "fechar", "clicar"}:
+        alvo = alvo or texto
+        if not alvo or not foi_falado(alvo, frase):
+            print(f"(ação descartada: '{alvo}' não foi dito)")
+            return None
+        if acao == "abrir":
+            return local_command("abra " + alvo)
+        if acao == "abrir_site":
+            return abrir_site("site " + alvo) or local_command("abra " + alvo)
+        if acao == "fechar":
+            return fechar_app(alvo)
+        return clicar_em(alvo)
+    if acao == "midia":
+        m = normalize(conteudo)
+        for regex, certo in ((r"\b(?:proxim|pul|pass|avanc|seguinte)", "proxima"), (r"\b(?:anterior|volt)", "anterior"),
+                             (r"\b(?:paus|par)", "pausar"), (r"\b(?:continu|toc|play|despaus)", "continuar")):
+            if re.search(regex, m):
+                m = certo
+                break
+        frases = {"pausar": "pausa", "continuar": "continua", "proxima": "proxima musica", "anterior": "musica anterior"}
+        return comando_midia(frases[m]) if m in frases else None
+    if acao == "volume":
+        v = normalize(alvo)
+        return comando_midia("mudo" if v == "mudo" else
+                             {"aumentar": "aumenta o volume", "diminuir": "diminui o volume"}.get(v, "volume em " + v))
+    if acao == "tecla":
+        return apertar_tecla(alvo)
+    if acao == "tocar_spotify":
+        if conteudo and not foi_falado(conteudo, frase):
+            conteudo = ""
+        return comando_spotify(normalize(f"toque {conteudo} no spotify"))
+    # daqui para baixo, o conteudo precisa ter saido da fala
+    if not conteudo or not foi_falado(conteudo, frase):
+        print(f"(ação descartada: '{conteudo}' não foi dito)")
+        return None
+    if acao == "pesquisar_internet":
+        return pesquisar(conteudo)
+    if acao == "tocar_youtube":
+        return comando_youtube(normalize(f"toque {conteudo} no youtube"))
+    if acao == "escrever":
+        if not texto:
+            return None
+        return digitar_em(alvo if alvo and foi_falado(alvo, frase) else None, texto)
+    if acao == "lembrete":
+        n = normalize(texto or frase)
+        return comando_lembretes(n) or comando_lembretes("me lembre " + n)
+    if acao == "anotar":
+        return comando_notas("anote " + conteudo, normalize("anote " + conteudo))
+    return None
+
+
+def trazer_para_frente(nome):
+    """Espera o programa recem-aberto e garante que ele esta em foco."""
+    if esperar_janela(nome, 4):
+        time.sleep(0.8)
+        return True
+    alvo = normalize(nome)
+    for hwnd, titulo, exe in janelas_abertas():
+        if alvo in normalize(titulo) or (len(alvo) >= 4 and alvo.replace(" ", "") in normalize(exe)):
+            focar_janela(hwnd)
+            time.sleep(0.8)
+            return ctypes.windll.user32.GetForegroundWindow() == hwnd
+    return False
+
+
+def agir(text, aberto=None):
+    """O cerebro: planeja com o modelo e executa passo a passo."""
+    plano = planejar(text)
+    if plano is None:
+        return OLLAMA_FORA
+    print("(plano):", "; ".join(" ".join(x for x in (a["acao"], a["alvo"], a["texto"]) if x) for a in plano) or "nenhum")
+    if len(plano) > 1:  # "ignorar"/"responder" no meio de acoes de verdade e sobra do modelo
+        uteis = [a for a in plano if a["acao"] not in {"ignorar", "responder"}]
+        plano = uteis or plano[:1]
+    falas, feitos = [], []  # aberto = programa que a parte anterior da frase abriu
+    for a in plano:
+        if a in feitos:
+            continue
+        feitos.append(a)
+        if aberto and (a["acao"] in {"clicar", "tecla"} or (a["acao"] == "escrever" and not a["alvo"])):
+            if not trazer_para_frente(aberto):  # senao o clique cairia na janela errada
+                falas.append(f"Não consegui trazer {aberto} para a frente, então parei aí.")
+                break
+        r = executar_acao(a, text)
+        if r is None:
+            falas.append("Não entendi direito o que fazer. Pode repetir?" if len(plano) == 1
+                         else f"Não consegui fazer a parte de {a['acao'].replace('_', ' ')}.")
+            break
+        if a["acao"] == "abrir" and not pendente:
+            aberto = ultimo_app or a["alvo"]
+        if r and r not in falas:
+            falas.append(r)
+        if pendente:  # fez uma pergunta: espera a resposta antes de seguir
+            break
+    return " ".join(falas)
+
+
+RE_VERBO_PEDIDO = (r"(?:" + RE_ABRIR[3:-1] + r"|abram|fech\w+|toc\w+|toque\w*|reproduz\w+|paus\w+|aument\w+|diminu\w+|abaix\w+|"
+                   r"pesquis\w+|procur\w+|escrev\w+|digit\w+|anot\w+|lembr\w+|me lembr\w+|minimiz\w+|maximiz\w+|"
+                   r"cliqu\w+|clic\w+|coloc\w+|mostr\w+)")
+# depois destes verbos vem texto livre: nao cortar a frase no "e"
+RE_TEXTO_LIVRE = r"^(?:pesquis\w+|procur\w+|escrev\w+|digit\w+|anot\w+|(?:me )?lembr\w+)\b"
+
+
+def dividir_pedidos(text):
+    """'abra o OBS e depois feche o Discord' -> ['abra o OBS', 'feche o Discord']."""
+    t = limpar_pedido(text)
+    cortes = re.split(r"(?:\s*[,.;]?\s+(?:e\s+(?:depois|ent[aã]o|tamb[eé]m)|depois|e)\s+|\s*[,;]\s*)(?=" + RE_VERBO_PEDIDO + r"\b)", t, flags=re.I)
+    partes = []
+    for c in cortes:
+        n = normalize(c)
+        ant = normalize(partes[-1]) if partes else ""
+        if partes and (re.match(RE_TEXTO_LIVRE, ant) or re.search(r" e (?:escrev|digit|pesquis|procur)\w+ ", ant)):
+            partes[-1] += " e " + c
+        elif partes and re.match("^" + RE_ABRIR, ant) and (
+                re.match(r"^(?:escrev\w+|digit\w+|pesquis\w+|procur\w+)\b", n)
+                or ("youtube" in ant and re.match(r"^(?:to[cq]\w+|reproduz\w+)", n))):
+            partes[-1] += " e " + c  # "abra X e escreva Y" ja e um comando so
+        elif partes and "spotify" in ant and re.match(r"^(?:to[cq]\w+|reproduz\w+|coloc\w+)", n) and "youtube" not in n:
+            c = c.strip(" .!?")
+            novo = c if "spotify" in n else c + " no Spotify"
+            if re.match("^" + RE_ABRIR, ant):
+                partes[-1] = novo
+            else:
+                partes.append(novo)
+        else:
+            partes.append(c)
+    # "abra o OBS e o Discord": dois programas com um verbo so
+    saida = []
+    for p in partes:
+        m = re.match(r"^(" + RE_ABRIR + r"|abram|fech\w+)\s+(.+)$", p.strip(" .!?"), re.I)
+        nomes = re.split(r"\s*,\s*|\s+e\s+", m.group(2)) if m else []
+        exato = m and any(normalize(x) == limpar_alvo(m.group(2)) for x, _ in START_APPS)
+        if len(nomes) > 1 and not exato and all(x.strip() and find_app(x) for x in nomes):
+            saida += [f"{m.group(1)} {x.strip()}" for x in nomes]
+        else:
+            saida.append(p)
+    return saida
+
+
+def resolver(text):
+    """Comando direto se existir; senao o cerebro decide. E a porta de entrada de todo pedido."""
+    em_pergunta = bool(pendente) and time.time() - pendente.get("quando", 0) < 45
+    partes = [text] if em_pergunta else dividir_pedidos(text)
+    falas, aberto = [], None
+    for p in partes:
+        r = local_command(p)
+        if r is not None and not pendente and re.match("^" + RE_ABRIR + r"\b", normalize(p)):
+            aberto = ultimo_app
+        if r is None:
+            status("consultando o modelo (pode levar alguns segundos)...")
+            if AVISAR_PENSANDO:
+                speak("Pensando.")
+            t0 = time.time()
+            r = ask_brain(p, aberto)
+            status(f"resposta pronta em {time.time() - t0:.1f}s")
+        if r and r not in falas:
+            falas.append(r)
+        if pendente:
+            break
+    return " ".join(falas)
 
 
 def warmup_ollama():
@@ -2275,10 +2652,11 @@ def warmup_ollama():
     try:
         req = urllib.request.Request(
             OLLAMA_URL.replace("/api/chat", "/api/generate"),
-            data=json.dumps({"model": OLLAMA_MODEL, "keep_alive": "30m"}).encode("utf-8"),
+            data=json.dumps({"model": OLLAMA_MODEL, "keep_alive": "30m", "options": {"num_ctx": 4096}}).encode("utf-8"),
             headers={"Content-Type": "application/json"},
         )
         urllib.request.urlopen(req, timeout=300).read()
+        planejar("oi")  # deixa as instrucoes do cerebro prontas: o 1o pedido nao espera
         status("modelo de conversa carregado na memória.")
     except Exception as e:
         print("Aviso: não consegui pré-carregar o modelo:", e)
@@ -2317,8 +2695,8 @@ def ask_claude(text):
     return r.stdout.strip()
 
 
-def ask_brain(text):
-    return ask_claude(text) if BRAIN == "claude" else ask_ollama(text)
+def ask_brain(text, aberto=None):
+    return ask_claude(text) if BRAIN == "claude" else agir(text, aberto)
 
 
 # ------------------------------ PRINCIPAL -------------------------------
@@ -2346,14 +2724,10 @@ def interaction(stt, comando=None, usar_fila=False):
             speak("Não entendi.")
             return
     print("Você:", comando)
-    reply = local_command(comando)
-    if reply is None:
-        status("consultando o modelo (pode levar alguns segundos)...")
-        if AVISAR_PENSANDO:
-            speak("Pensando.")
-        t0 = time.time()
-        reply = ask_brain(comando)
-        status(f"resposta pronta em {time.time() - t0:.1f}s")
+    reply = resolver(comando)
+    if not reply:
+        drain_queue()  # feito em silencio (volume, pausa) ou frase ignorada
+        return
     print("Assistente:", reply)
     global ultima_resposta
     ultima_resposta = reply
@@ -2384,7 +2758,7 @@ def start_tray():
 
 def ollama_no_ar():
     try:
-        urllib.request.urlopen("http://localhost:11434", timeout=2)
+        urllib.request.urlopen("http://127.0.0.1:11434", timeout=2)
         return True
     except Exception:
         return False
@@ -2392,8 +2766,39 @@ def ollama_no_ar():
 
 def check_ollama():
     """Se o Ollama nao estiver rodando, liga ele escondido e espera ficar pronto."""
+    with _ollama_lock:
+        return _ligar_ollama()
+
+
+_ollama_lock = threading.Lock()
+
+
+def ollama_atualizando():
+    """Ligar o Ollama no meio da atualizacao trava a troca do ollama.exe e quebra a instalacao."""
+    try:
+        r = subprocess.run(["tasklist", "/FO", "CSV", "/NH"], capture_output=True, text=True,
+                           errors="replace", timeout=15, creationflags=0x08000000).stdout.lower()
+        return "ollamasetup" in r
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def vigiar_ollama():
+    """Confere de minuto em minuto e religa o Ollama se ele cair."""
+    while not stop_event.wait(60):
+        try:
+            if not ollama_no_ar() and check_ollama():
+                warmup_ollama()
+        except Exception as e:
+            print("Aviso: falha ao vigiar o Ollama:", e)
+
+
+def _ligar_ollama():
     if ollama_no_ar():
         return True
+    if ollama_atualizando():
+        status("O Ollama está se atualizando; vou esperar ele terminar.")
+        return False
     exe = shutil.which("ollama") or os.path.join(
         os.environ.get("LOCALAPPDATA", ""), "Programs", "Ollama", "ollama.exe")
     if not os.path.exists(exe):
@@ -2489,7 +2894,7 @@ def main():
     stt = carregar_whisper(WHISPER_MODEL)
     wake_stt = stt if WAKE_MODEL == WHISPER_MODEL else carregar_whisper(WAKE_MODEL)
     if BRAIN == "ollama":
-        threading.Thread(target=lambda: check_ollama() and warmup_ollama(), daemon=True).start()
+        threading.Thread(target=lambda: (check_ollama() and warmup_ollama(), vigiar_ollama()), daemon=True).start()
     carregar_lembretes()
 
     threading.Thread(target=refresh_start_apps, daemon=True).start()
