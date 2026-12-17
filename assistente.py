@@ -2387,7 +2387,7 @@ def planejar(text):
     for frase, acoes in EXEMPLOS_ACOES:
         msgs += [{"role": "user", "content": frase}, {"role": "assistant", "content": _json_acoes(acoes)}]
     msgs.append({"role": "user", "content": text})
-    bruto = chamar_ollama(msgs, 300, ESQUEMA_ACOES, temperatura=0)
+    bruto = chamar_ollama(msgs, 300, ESQUEMA_ACOES, temperatura=0, espera=esperar_carga(OLLAMA_MODEL))
     if bruto is None:
         return None
     try:
@@ -2871,6 +2871,21 @@ def manter_grande():
     # e reabrir logo aproveita o modelo ja carregado em vez de ler 5 GB do disco de novo
 
 
+_aviso_carga = [0.0]
+
+
+def esperar_carga(modelo):
+    """Se o modelo ainda nao esta na memoria (logo depois de abrir), avisa e devolve uma espera longa.
+    Antes ficava calado ate estourar o tempo e a pergunta se perdia."""
+    if carregado(modelo):
+        return None
+    if time.time() - _aviso_carga[0] > 60:
+        _aviso_carga[0] = time.time()
+        status(f"{modelo} ainda carregando: avisando e esperando.")
+        speak("Tô terminando de acordar, já te respondo.")
+    return 900
+
+
 def renovar(nome):
     """Renova o prazo do modelo na memoria (10 min; se o programa cair, ele sai sozinho).
     As opcoes precisam ser as mesmas do uso normal, senao o Ollama recarrega tudo."""
@@ -3154,14 +3169,14 @@ def procurar_fatos(falas, modelo):
 
 
 # ---- resposta falada frase por frase, enquanto o modelo ainda escreve ----
-def frases_do_modelo(mensagens, modelo, temperatura=0.7):
+def frases_do_modelo(mensagens, modelo, temperatura=0.7, espera=None):
     """Gera as frases conforme ficam prontas."""
     corpo = {"model": modelo, "stream": True, "messages": mensagens, "keep_alive": "30m",
              "options": {"temperature": temperatura, "repeat_penalty": 1.15, "num_predict": 220, **opcoes_modelo(modelo)}}
     req = urllib.request.Request(OLLAMA_URL, data=json.dumps(corpo).encode("utf-8"),
                                  headers={"Content-Type": "application/json"})
     resto, saiu = "", False
-    with urllib.request.urlopen(req, timeout=OLLAMA_TIMEOUT) as r:
+    with urllib.request.urlopen(req, timeout=espera or OLLAMA_TIMEOUT) as r:
         for linha in r:
             d = json.loads(linha)
             if d.get("error"):
@@ -3292,7 +3307,7 @@ def conversar(text):
                 for pergunta, resposta in EXEMPLOS_PAPO:
                     exemplos += [{"role": "user", "content": pergunta}, {"role": "assistant", "content": resposta}]
             frases = frases_do_modelo([{"role": "system", "content": instrucoes_amigo(achados)}] + exemplos + falas[-quantas:],
-                                      modelo, 0.2 if achados else 0.7)
+                                      modelo, 0.2 if achados else 0.7, esperar_carga(modelo))
             if achados:
                 frases = so_com_fonte(frases, achados + " " + instrucoes_amigo() + " " + text)
             dita = falar_fluxo(frases)
