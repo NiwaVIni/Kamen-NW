@@ -58,6 +58,7 @@ OLLAMA_TIMEOUT = 90                # segundos esperando o modelo (a 1a vez carre
 CONVERSA_MODEL = "qwen2.5:7b"     # modelo maior, usado so no modo conversa ("vamos conversar"); sem ele usa o de cima
 CONVERSA_VRAM_MB = 4000           # memoria de video livre exigida para usar o modelo maior
 CONVERSA_TIMEOUT_MIN = 10         # minutos sem papo para sair do modo conversa e liberar a placa de video
+CONVERSA_LIVRE_SEG = 180          # fora do modo conversa, quanto tempo ele lembra do fio do papo
 CONVERSA_TURNOS = 12              # quantas trocas recentes o papo lembra
 CONVERSA_BUSCA = True             # confere fatos e novidades na internet (Wikipedia e Google Noticias)
 CONVERSA_APRENDE = True           # no fim do papo, guarda em memoria.json o que voce contou sobre voce
@@ -74,7 +75,7 @@ WAKE_MODEL = "base"               # modelo leve usado para procurar a palavra de
 WAKE_MAX_SECONDS = 6              # duracao maxima da frase que contem a palavra
 WAKE_END_SILENCE = 0.7            # silencio que encerra essa frase
 INITIAL_PROMPT = "Henshin. Castoff."  # dica para o Whisper acertar as palavras
-AVISAR_PENSANDO = True            # fala "Pensando" antes de consultar o modelo (que pode demorar)
+AVISAR_PENSANDO = False           # fala "Pensando" antes de consultar o modelo (que pode demorar)
 DEBUG_OUVIR = True                # mostra no console o que foi ouvido (ajuda a calibrar)
 
 VOZ_NEURAL = True                 # voz natural da Microsoft (precisa de internet); False = voz do Windows
@@ -2497,7 +2498,7 @@ def executar_acao(a, frase):
     if acao == "ignorar":
         return ""
     if acao == "responder":
-        return ask_ollama(frase)
+        return conversar(frase) if BRAIN == "ollama" else ask_ollama(frase)
     if acao == "previsao_tempo":
         return previsao(normalize(frase))
     if acao in {"abrir", "abrir_site", "fechar", "clicar"}:
@@ -2570,6 +2571,8 @@ def agir(text, aberto=None):
     plano = planejar(text)
     if plano is None:
         return OLLAMA_FORA
+    if [a["acao"] for a in plano] == ["ignorar"] and falando_comigo(text):
+        plano = [{"acao": "responder", "alvo": "", "texto": ""}]  # o modelo de comandos ignora papo a toa
     print("(plano):", "; ".join(" ".join(x for x in (a["acao"], a["alvo"], a["texto"]) if x) for a in plano) or "nenhum")
     if len(plano) > 1:  # "ignorar"/"responder" no meio de acoes de verdade e sobra do modelo
         uteis = [a for a in plano if a["acao"] not in {"ignorar", "responder"}]
@@ -2672,13 +2675,20 @@ PROMPT_AMIGO = (
     "Você é o Kamen, um amigo virtual que conversa por voz em português do Brasil, com jeito descontraído. "
     "Fale como gente: tom informal, gírias leves, humor e opinião própria. Reaja ao que a pessoa disse antes de "
     "mudar de assunto. Às vezes faça uma pergunta de volta, mas não em toda resposta. Em geral use de uma a três "
-    "frases; alongue só quando o assunto pedir. Nunca fale como atendente nem ofereça ajuda genérica. "
+    "frases; alongue só quando o assunto pedir. Nunca fale como atendente: nada de 'como posso ajudar' ou 'se precisar de algo, estou aqui'. "
     "Se a pessoa estiver mal, primeiro acolha, sem sermão. Não suponha o gênero dela. "
     "Você é um programa: não finja ter corpo, infância ou vida de gente. "
     "Nunca invente fatos, notas, datas, nomes de personagens ou notícias: se não tiver certeza, diga na boa que não sabe. "
     "Você não mexe no computador nesta conversa; nunca diga que abriu, tocou ou fez algo. "
     "Sua resposta será lida em voz alta: só português, sem listas, markdown ou emojis."
 )
+# o modelo leve imita o jeito destes exemplos (sem eles, responde como atendente)
+EXEMPLOS_PAPO = [
+    ("boa noite!", "Boa noite! Já vai dormir ou ainda rola mais uma partida?"),
+    ("qual sua comida favorita?", "Eu não como, né, mas se pudesse ia de pastel de feira, fácil. E a sua?"),
+    ("tô entediado", "Ah, tédio é o pior. Quer ouvir uma curiosidade aleatória ou prefere me contar do seu dia?"),
+    ("o que você tá fazendo?", "Tô aqui de boa, esperando você puxar assunto. E você, fazendo o quê?"),
+]
 conversa = {"ativa": False, "modelo": None, "falas": [], "ultima": 0.0}
 conversa_lock = threading.Lock()   # ligar/desligar e trocar de modelo, um de cada vez
 
@@ -2698,6 +2708,22 @@ RE_COMANDO_CONVERSA = (r"^(?:(?:por favor|ei|kamen|voce|pode|consegue)\s+)*(?:"
                        r"que horas sao|como (?:esta|ta) o tempo|vai chover|previsao do tempo)")
 JOGOS_PASTAS = ("\\steamapps\\common\\", "\\epic games\\", "\\riot games\\", "\\xboxgames\\", "\\gog galaxy\\games\\")
 TRANSMISSAO = {"obs64", "obs32", "streamlabs obs", "streamlabs desktop"}
+
+
+RE_DIRIGIDA = (r"^(?:(?:e|mas|ai|ei|ou|entao|kamen|mano|cara|bicho|olha|escuta)\s+)*(?:"
+               r"o que|que|qual|quais|quem|como|quando|onde|por ?que|pq|quanto|quantos|quantas|sera que|"
+               r"voce|vc|tu|me (?:conta|conte|fala|fale|diz|diga|explica|explique|ajuda)|"
+               r"oi|ola|eai|e ai|fala ai|salve|bom dia|boa tarde|boa noite|tudo bem|tudo bom|beleza|"
+               r"conta (?:uma|um|ai)|sabia que|adivinha)\b|\bkamen\b")
+
+
+def falando_comigo(texto):
+    """Pergunta, cumprimento ou chamada pelo nome: merece resposta mesmo fora do modo conversa.
+    Exclamacao solta ('Caraca!', 'Queijo.') costuma ser conversa da casa ou TV e continua sem resposta."""
+    n = normalize(texto)
+    if len(n) < 4 or n in {"voce", "que", "o que", "como", "quem"}:
+        return False
+    return texto.strip().endswith("?") or bool(re.search(RE_DIRIGIDA, n))
 
 
 def usando_placa():
@@ -2899,10 +2925,10 @@ EXEMPLOS_BUSCA = [("Pessoa: eu amo Naruto\nAmigo: Naruto é demais!\nPessoa: e q
                   ("Pessoa: me conta uma curiosidade sobre Marte", "Marte"),
                   ("Pessoa: tem novidade do Zelda?", "Zelda"),
                   ("Pessoa: quando foi que você ficou tão engraçadinho?", "")]
-RE_TALVEZ_FATO = (r"\b(?:quem|qual|quais|quando|onde|quant[oa]s?|notas?|lanc\w+|estrei\w+|noticias?|novidades?|temporadas?|"
+RE_TALVEZ_FATO = (r"\b(?:por ?que|como funciona|quem|qual|quais|quando|onde|quant[oa]s?|notas?|lanc\w+|estrei\w+|noticias?|novidades?|temporadas?|"
                   r"episodios?|ganhou|venceu|resultado|placar|preco|custa|curiosidades?|verdade|sabia|conhece|"
                   r"ouviu falar|ficou sabendo|aconteceu|historia d[eoa]|sobre|o que (?:e|foi|sao)|explica)\b")
-RE_OPINIAO = r"\b(?:meus?|minhas?|mim|eu tenho|e voce|voce (?:tem|lembra|sabe o que eu)|voce (?:acha|prefere|curte|gosta|faria)|tua|sua opiniao|na sua|devo|eu (?:faco|devia|deveria))\b"
+RE_OPINIAO = r"\b(?:seus?|suas?|voce (?:esta|ta|gosta|curte)|meus?|minhas?|mim|eu tenho|e voce|voce (?:tem|lembra|sabe o que eu)|voce (?:acha|prefere|curte|gosta|faria)|tua|sua opiniao|na sua|devo|eu (?:faco|devia|deveria))\b"
 
 
 def buscar_noticias(consulta, limite=4):
@@ -3024,7 +3050,7 @@ def procurar_fatos(falas, modelo):
 def frases_do_modelo(mensagens, modelo, temperatura=0.7):
     """Gera as frases conforme ficam prontas."""
     corpo = {"model": modelo, "stream": True, "messages": mensagens, "keep_alive": "30m",
-             "options": {"temperature": temperatura, "num_predict": 220, "num_ctx": 4096}}
+             "options": {"temperature": temperatura, "repeat_penalty": 1.15, "num_predict": 220, "num_ctx": 4096}}
     req = urllib.request.Request(OLLAMA_URL, data=json.dumps(corpo).encode("utf-8"),
                                  headers={"Content-Type": "application/json"})
     resto, saiu = "", False
@@ -3140,9 +3166,11 @@ def conversar(text):
         descarregar_modelo(conversa["modelo"])
         conversa["modelo"] = OLLAMA_MODEL
     t0 = time.time()
+    if not conversa["ativa"] and time.time() - conversa["ultima"] > CONVERSA_LIVRE_SEG:
+        conversa["falas"] = []  # papo solto: esquece o fio depois de alguns minutos de silencio
     falas = conversa["falas"]
     falas.append({"role": "user", "content": text})
-    modelo = conversa["modelo"] or OLLAMA_MODEL
+    modelo = (conversa["modelo"] if conversa["ativa"] else None) or OLLAMA_MODEL
     dita = ""
     for _ in range(2):
         try:
@@ -3151,7 +3179,11 @@ def conversar(text):
                 dita = falar_fluxo(["Olha, procurei aqui e não achei nada confiável sobre isso.", "Prefiro não chutar."])
                 break
             quantas = 3 if achados else 2 * CONVERSA_TURNOS - 1  # fato: so a pergunta e o contexto dela
-            frases = frases_do_modelo([{"role": "system", "content": instrucoes_amigo(achados)}] + falas[-quantas:],
+            exemplos = []
+            if modelo == OLLAMA_MODEL and not achados:
+                for pergunta, resposta in EXEMPLOS_PAPO:
+                    exemplos += [{"role": "user", "content": pergunta}, {"role": "assistant", "content": resposta}]
+            frases = frases_do_modelo([{"role": "system", "content": instrucoes_amigo(achados)}] + exemplos + falas[-quantas:],
                                       modelo, 0.2 if achados else 0.7)
             if achados:
                 frases = so_com_fonte(frases, achados + " " + instrucoes_amigo() + " " + text)
@@ -3169,6 +3201,7 @@ def conversar(text):
         falas.pop()
         return OLLAMA_FORA
     falas.append({"role": "assistant", "content": dita})
+    del falas[:-4 * CONVERSA_TURNOS]
     ultima_resposta = dita
     print("Assistente:", dita)
     status(f"papo: {time.time() - t0:.1f}s com a fala ({modelo}).")

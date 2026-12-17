@@ -34,7 +34,7 @@ Antes de clicar em botões sensíveis (enviar, apagar, comprar, confirmar…), e
 
 ## Modo conversa
 
-Diga **"vamos conversar"** e ele passa a bater papo, lembrando do que foi dito. Diga **"chega de papo"** para voltar aos comandos. Comandos diretos ("abre o Discord") continuam funcionando no meio do papo.
+Perguntas e cumprimentos ("tudo bem?", "me conta uma piada") ele já responde a qualquer momento, como um amigo. Frases soltas da casa ou da TV, sem pergunta, ele ignora. Para um papo mais longo, diga **"vamos conversar"** e ele passa a bater papo, lembrando do que foi dito. Diga **"chega de papo"** para voltar aos comandos. Comandos diretos ("abre o Discord") continuam funcionando no meio do papo.
 
 - **Modelo maior (opcional):** rode `ollama pull qwen2.5:7b` (cerca de 5 GB). Ele é usado só no papo e exige placa NVIDIA com uns 4 GB de memória livre. Sem ele, ou com OBS ou jogo aberto, o papo usa o modelo leve.
 - **Fatos:** quando você pergunta um fato, ele procura o assunto na Wikipédia e no Google Notícias antes de responder. Mesmo assim, pode errar.
