@@ -36,7 +36,7 @@ Antes de clicar em botões sensíveis (enviar, apagar, comprar, confirmar…), e
 
 Perguntas e cumprimentos ("tudo bem?", "me conta uma piada") ele já responde a qualquer momento, como um amigo. Frases soltas da casa ou da TV, sem pergunta, ele ignora. Para um papo mais longo, diga **"vamos conversar"** e ele passa a bater papo, lembrando do que foi dito. Diga **"chega de papo"** para voltar aos comandos. Comandos diretos ("abre o Discord") continuam funcionando no meio do papo.
 
-- **Modelo maior (opcional):** rode `ollama pull qwen2.5:7b` (cerca de 5 GB). Ele é usado só no papo e exige placa NVIDIA com uns 4 GB de memória livre. Sem ele, ou com OBS ou jogo aberto, o papo usa o modelo leve.
+- **Modelo maior (opcional):** rode `ollama pull qwen2.5:7b` (cerca de 5 GB). Com `PAPO_FIXO = True` (padrão), ele fica sempre pronto na placa de vídeo (uns 4 GB, exige NVIDIA) e o modelo leve dos comandos roda no processador. Com OBS ou jogo aberto, ele libera a placa sozinho e o papo usa o modelo leve. A primeira carga depois de ligar o PC pode levar alguns minutos.
 - **Fatos:** quando você pergunta um fato, ele procura o assunto na Wikipédia e no Google Notícias antes de responder. Mesmo assim, pode errar.
 - **Memória:** no fim do papo, ele guarda gostos e fatos que você contou em `memoria.json`, só no seu PC. Esse texto influencia as respostas, que são enviadas à voz online. Diga "o que você sabe sobre mim?", "esquece isso" ou "esquece tudo". Para desligar, use `CONVERSA_APRENDE = False`.
 - **Interromper a fala:** `ctrl+alt+space`.

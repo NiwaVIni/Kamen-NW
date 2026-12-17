@@ -56,6 +56,7 @@ OLLAMA_MODEL = "qwen2.5:3b"       # PCs fortes podem usar "qwen2.5:7b"
 OLLAMA_URL = "http://127.0.0.1:11434/api/chat"
 OLLAMA_TIMEOUT = 90                # segundos esperando o modelo (a 1a vez carrega da memoria)
 CONVERSA_MODEL = "qwen2.5:7b"     # modelo maior, usado so no modo conversa ("vamos conversar"); sem ele usa o de cima
+PAPO_FIXO = True                  # True = modelo leve no processador (comandos) e o maior sempre pronto na placa (papo)
 CONVERSA_VRAM_MB = 4000           # memoria de video livre exigida para usar o modelo maior
 CONVERSA_TIMEOUT_MIN = 10         # minutos sem papo para sair do modo conversa e liberar a placa de video
 CONVERSA_LIVRE_SEG = 180          # fora do modo conversa, quanto tempo ele lembra do fio do papo
@@ -2327,12 +2328,20 @@ ESQUEMA_ACOES = {
 }
 
 
-def chamar_ollama(mensagens, max_tokens, formato=None, temperatura=0.4, modelo=None):
+def opcoes_modelo(modelo):
+    """Com PAPO_FIXO, o modelo leve roda sempre no processador; o grande fica com a placa de video."""
+    opcoes = {"num_ctx": 4096}
+    if PAPO_FIXO and (modelo or OLLAMA_MODEL) == OLLAMA_MODEL:
+        opcoes["num_gpu"] = 0
+    return opcoes
+
+
+def chamar_ollama(mensagens, max_tokens, formato=None, temperatura=0.4, modelo=None, espera=None):
     """Uma chamada ao Ollama. Religa se estiver desligado; se a placa de video falhar
     (erro 500, falta de memoria), repete no processador. Devolve o texto ou None."""
     so_cpu = False
     for tentativa in range(3):
-        opcoes = {"temperature": temperatura, "num_predict": max_tokens, "num_ctx": 4096}
+        opcoes = {"temperature": temperatura, "num_predict": max_tokens, **opcoes_modelo(modelo)}
         if so_cpu:
             opcoes["num_gpu"] = 0
         corpo = {"model": modelo or OLLAMA_MODEL, "stream": False, "messages": mensagens,
@@ -2342,7 +2351,7 @@ def chamar_ollama(mensagens, max_tokens, formato=None, temperatura=0.4, modelo=N
         req = urllib.request.Request(OLLAMA_URL, data=json.dumps(corpo).encode("utf-8"),
                                      headers={"Content-Type": "application/json"})
         try:
-            with urllib.request.urlopen(req, timeout=OLLAMA_TIMEOUT) as r:
+            with urllib.request.urlopen(req, timeout=espera or OLLAMA_TIMEOUT) as r:
                 return json.loads(r.read())["message"]["content"].strip()
         except urllib.error.HTTPError as e:
             print("Erro do Ollama:", e, e.read()[:300])
@@ -2655,6 +2664,8 @@ def resolver(text):
         r = local_command(p)
         if r is not None and not pendente and re.match("^" + RE_ABRIR + r"\b", normalize(p)):
             aberto = ultimo_app
+        if r is None and BRAIN == "ollama" and so_papo(p):
+            r = conversar(p)
         if r is None:
             status("consultando o modelo (pode levar alguns segundos)...")
             if AVISAR_PENSANDO:
@@ -2726,6 +2737,14 @@ def falando_comigo(texto):
     return texto.strip().endswith("?") or bool(re.search(RE_DIRIGIDA, n))
 
 
+def so_papo(texto):
+    """Pergunta ou cumprimento sem nenhum pedido de acao: pula o cerebro de comandos (1,6 s a menos)."""
+    n = normalize(texto)
+    return falando_comigo(texto) and not re.search(r"\b" + RE_VERBO_PEDIDO + r"\b", n) and not re.search(
+        r"\b(?:tempo|chuv\w*|chover|previsao|temperatura|horas?|volume|som|musica|spotify|youtube|lembret\w*|alarme|"
+        r"timer|nota|notas|lista|guias?|abas?|janela|programa|app|aplicativo|site|computador|pc|tela)\b", n)
+
+
 def usando_placa():
     """Ha jogo ou programa de live aberto? Nesse caso o modelo grande atrapalharia."""
     nomes = {exe.lower() for _, _, exe in janelas_abertas()}
@@ -2771,6 +2790,86 @@ def modelo_da_conversa():
         return CONVERSA_MODEL
     status(f"conversa com o modelo leve ({CONVERSA_MODEL}: {motivo}).")
     return OLLAMA_MODEL
+
+
+grande = {"pronto": False}  # o modelo do papo esta carregado na placa?
+
+
+def modelo_papo():
+    """Modelo para responder agora, sem esperar nada carregar."""
+    if PAPO_FIXO and grande["pronto"] and not usando_placa():
+        return CONVERSA_MODEL
+    return OLLAMA_MODEL
+
+
+def carregado(nome):
+    try:
+        return any(m["name"] == nome for m in get_json(OLLAMA_URL.replace("/chat", "/ps")).get("models") or [])
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+
+
+def carregado_na_placa(nome):
+    try:
+        return any(m["name"] == nome and m.get("size_vram", 0) > 0
+                   for m in get_json(OLLAMA_URL.replace("/chat", "/ps")).get("models") or [])
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+
+
+def manter_grande():
+    """Deixa o modelo do papo pronto na placa e o tira de la quando abre jogo ou OBS.
+    Tambem mantem o leve na memoria. Ordem: grande primeiro, leve depois."""
+    check_ollama()
+    while not stop_event.is_set():
+        try:
+            if not ollama_no_ar():
+                pass
+            elif usando_placa() or obs_escondido():
+                if grande["pronto"] or carregado_na_placa(CONVERSA_MODEL):
+                    grande["pronto"] = False
+                    descarregar_modelo(CONVERSA_MODEL)
+                    status("jogo ou live aberta: liberei a placa de vídeo (papo com o modelo leve).")
+            elif carregado_na_placa(CONVERSA_MODEL):  # ja esta la (ex.: assistente reaberto): so aproveita
+                if not grande["pronto"]:
+                    grande["pronto"] = True
+                    status("modelo do papo pronto.")
+                renovar(CONVERSA_MODEL)
+            elif modelo_da_conversa() == CONVERSA_MODEL:
+                grande["pronto"] = False
+                status(f"carregando {CONVERSA_MODEL} para o papo (pode levar um minuto)...")
+                t0 = time.time()
+                # ordem importa: com o leve ja na memoria, o Ollama jogava o grande para o processador
+                # ou tirava o leve. Grande primeiro, leve depois funcionou sempre.
+                descarregar_modelo(OLLAMA_MODEL)
+                # o disco daqui chega a levar 3 minutos para ler o modelo: espera a carga inteira
+                if chamar_ollama([{"role": "user", "content": "oi"}], 1, modelo=CONVERSA_MODEL, espera=900) is not None:
+                    grande["pronto"] = carregado_na_placa(CONVERSA_MODEL)
+                    if grande["pronto"]:
+                        status(f"modelo do papo pronto em {time.time() - t0:.0f}s.")
+                    else:  # foi parar no processador: so ocuparia memoria; tenta de novo depois
+                        descarregar_modelo(CONVERSA_MODEL)
+                        status("o modelo do papo não coube na placa agora; tento de novo daqui a pouco.")
+                        stop_event.wait(100)  # cada tentativa custa um minuto de disco
+            if ollama_no_ar():
+                if carregado(OLLAMA_MODEL):
+                    renovar(OLLAMA_MODEL)  # parado 30 min, ele sairia da memoria e a volta custa minutos
+                else:
+                    warmup_ollama()  # o Ollama pode tirar o leve da memoria ao carregar o grande
+        except Exception as e:
+            print("Aviso: falha ao preparar o modelo do papo:", e)
+        stop_event.wait(20)
+    if carregado_na_placa(CONVERSA_MODEL):
+        descarregar_modelo(CONVERSA_MODEL)
+
+
+def renovar(nome):
+    """Renova o prazo do modelo na memoria (10 min; se o programa cair, ele sai sozinho).
+    As opcoes precisam ser as mesmas do uso normal, senao o Ollama recarrega tudo."""
+    urllib.request.urlopen(urllib.request.Request(
+        OLLAMA_URL.replace("/api/chat", "/api/generate"), headers={"Content-Type": "application/json"},
+        data=json.dumps({"model": nome, "keep_alive": "10m", "options": opcoes_modelo(nome)}).encode("utf-8")),
+        timeout=60).read()
 
 
 def descarregar_modelo(nome):
@@ -3050,7 +3149,7 @@ def procurar_fatos(falas, modelo):
 def frases_do_modelo(mensagens, modelo, temperatura=0.7):
     """Gera as frases conforme ficam prontas."""
     corpo = {"model": modelo, "stream": True, "messages": mensagens, "keep_alive": "30m",
-             "options": {"temperature": temperatura, "repeat_penalty": 1.15, "num_predict": 220, "num_ctx": 4096}}
+             "options": {"temperature": temperatura, "repeat_penalty": 1.15, "num_predict": 220, **opcoes_modelo(modelo)}}
     req = urllib.request.Request(OLLAMA_URL, data=json.dumps(corpo).encode("utf-8"),
                                  headers={"Content-Type": "application/json"})
     resto, saiu = "", False
@@ -3163,6 +3262,7 @@ def conversar(text):
     global ultima_resposta
     if conversa["modelo"] != OLLAMA_MODEL and usando_placa():
         status("jogo ou live aberta: mudando para o modelo leve.")
+        grande["pronto"] = False
         descarregar_modelo(conversa["modelo"])
         conversa["modelo"] = OLLAMA_MODEL
     t0 = time.time()
@@ -3170,7 +3270,7 @@ def conversar(text):
         conversa["falas"] = []  # papo solto: esquece o fio depois de alguns minutos de silencio
     falas = conversa["falas"]
     falas.append({"role": "user", "content": text})
-    modelo = (conversa["modelo"] if conversa["ativa"] else None) or OLLAMA_MODEL
+    modelo = (conversa["modelo"] if conversa["ativa"] else modelo_papo()) or OLLAMA_MODEL
     dita = ""
     for _ in range(2):
         try:
@@ -3192,8 +3292,11 @@ def conversar(text):
         except (OSError, ValueError) as e:
             print("Erro na conversa:", e)
             if modelo != OLLAMA_MODEL:
+                grande["pronto"] = False
                 descarregar_modelo(modelo)
-            modelo = conversa["modelo"] = OLLAMA_MODEL
+            modelo = OLLAMA_MODEL
+            if conversa["ativa"]:
+                conversa["modelo"] = modelo
             if not ollama_no_ar() and not check_ollama():
                 break
     conversa["ultima"] = time.time()
@@ -3216,15 +3319,18 @@ def entrar_conversa():
         modelo = modelo_da_conversa()
         aviso = None
         t0 = time.time()
-        if modelo != OLLAMA_MODEL:  # so o grande demora a carregar
+        if modelo != OLLAMA_MODEL and not (PAPO_FIXO and carregado_na_placa(modelo)):  # so o grande demora a carregar
             aviso = threading.Thread(target=speak, args=("Bora! Só um instante, que eu já volto.",), daemon=True)
             aviso.start()
-            descarregar_modelo(OLLAMA_MODEL)
+            if not PAPO_FIXO:
+                descarregar_modelo(OLLAMA_MODEL)
         pronto = chamar_ollama([{"role": "system", "content": instrucoes_amigo()},
                                 {"role": "user", "content": "oi"}], 1, modelo=modelo) is not None
         carga = time.time() - t0
         if aviso:
             aviso.join()
+        if pronto and modelo != OLLAMA_MODEL and PAPO_FIXO:
+            grande["pronto"] = carregado_na_placa(modelo)
         if not pronto and modelo != OLLAMA_MODEL:
             descarregar_modelo(modelo)
             modelo = OLLAMA_MODEL
@@ -3254,7 +3360,7 @@ def sair_conversa(motivo=""):
                     aprender(falas, modelo)
             except Exception as e:
                 print("Aviso: não consegui aprender com a conversa:", e)
-            if modelo != OLLAMA_MODEL:
+            if modelo != OLLAMA_MODEL and not PAPO_FIXO:
                 descarregar_modelo(modelo)
                 warmup_ollama()
     threading.Thread(target=depois, daemon=True).start()
@@ -3296,10 +3402,10 @@ def warmup_ollama():
     try:
         req = urllib.request.Request(
             OLLAMA_URL.replace("/api/chat", "/api/generate"),
-            data=json.dumps({"model": OLLAMA_MODEL, "keep_alive": "30m", "options": {"num_ctx": 4096}}).encode("utf-8"),
+            data=json.dumps({"model": OLLAMA_MODEL, "keep_alive": "30m", "options": opcoes_modelo(OLLAMA_MODEL)}).encode("utf-8"),
             headers={"Content-Type": "application/json"},
         )
-        urllib.request.urlopen(req, timeout=300).read()
+        urllib.request.urlopen(req, timeout=900).read()
         planejar("oi")  # deixa as instrucoes do cerebro prontas: o 1o pedido nao espera
         status("modelo de conversa carregado na memória.")
     except Exception as e:
@@ -3538,7 +3644,13 @@ def main():
     stt = carregar_whisper(WHISPER_MODEL)
     wake_stt = stt if WAKE_MODEL == WHISPER_MODEL else carregar_whisper(WAKE_MODEL)
     if BRAIN == "ollama":
-        threading.Thread(target=lambda: (check_ollama() and warmup_ollama(), vigiar_ollama()), daemon=True).start()
+        threading.Thread(target=lambda: (check_ollama() and not PAPO_FIXO and warmup_ollama(), vigiar_ollama()),
+                         daemon=True).start()
+        if PAPO_FIXO:
+            papo_thread = threading.Thread(target=manter_grande, daemon=True)
+            papo_thread.start()
+            import atexit
+            atexit.register(lambda: carregado_na_placa(CONVERSA_MODEL) and descarregar_modelo(CONVERSA_MODEL))
     carregar_lembretes()
 
     threading.Thread(target=refresh_start_apps, daemon=True).start()
