@@ -60,6 +60,7 @@ PAPO_FIXO = True                  # True = modelo leve no processador (comandos)
 CONVERSA_VRAM_MB = 4000           # memoria de video livre exigida para usar o modelo maior
 CONVERSA_TIMEOUT_MIN = 10         # minutos sem papo para sair do modo conversa e liberar a placa de video
 CONVERSA_LIVRE_SEG = 180          # fora do modo conversa, quanto tempo ele lembra do fio do papo
+PAPO_CONTINUA_SEG = 60            # depois de uma resposta de papo, a frase seguinte conta como papo
 CONVERSA_TURNOS = 12              # quantas trocas recentes o papo lembra
 CONVERSA_BUSCA = True             # confere fatos e novidades na internet (Wikipedia e Google Noticias)
 CONVERSA_APRENDE = True           # no fim do papo, guarda em memoria.json o que voce contou sobre voce
@@ -2580,7 +2581,7 @@ def agir(text, aberto=None):
     plano = planejar(text)
     if plano is None:
         return OLLAMA_FORA
-    if [a["acao"] for a in plano] == ["ignorar"] and falando_comigo(text):
+    if [a["acao"] for a in plano] == ["ignorar"] and (falando_comigo(text) or papo_recente()):
         plano = [{"acao": "responder", "alvo": "", "texto": ""}]  # o modelo de comandos ignora papo a toa
     print("(plano):", "; ".join(" ".join(x for x in (a["acao"], a["alvo"], a["texto"]) if x) for a in plano) or "nenhum")
     if len(plano) > 1:  # "ignorar"/"responder" no meio de acoes de verdade e sobra do modelo
@@ -2596,6 +2597,8 @@ def agir(text, aberto=None):
                 falas.append(f"Não consegui trazer {aberto} para a frente, então parei aí.")
                 break
         r = executar_acao(a, text)
+        if r is None and len(plano) == 1 and BRAIN == "ollama" and (falando_comigo(text) or papo_recente()):
+            r = conversar(text)
         if r is None:
             falas.append("Não entendi direito o que fazer. Pode repetir?" if len(plano) == 1
                          else f"Não consegui fazer a parte de {a['acao'].replace('_', ' ')}.")
@@ -2723,9 +2726,14 @@ TRANSMISSAO = {"obs64", "obs32", "streamlabs obs", "streamlabs desktop"}
 
 RE_DIRIGIDA = (r"^(?:(?:e|mas|ai|ei|ou|entao|kamen|mano|cara|bicho|olha|escuta)\s+)*(?:"
                r"o que|que|qual|quais|quem|como|quando|onde|por ?que|pq|quanto|quantos|quantas|sera que|"
-               r"voce|vc|tu|me (?:conta|conte|fala|fale|diz|diga|explica|explique|ajuda)|"
+               r"voce|vc|tu|me (?:conta|conte|fala|fale|diz|diga|explica|explique|ajuda|da|de|manda|mostra)|"
                r"oi|ola|eai|e ai|fala ai|salve|bom dia|boa tarde|boa noite|tudo bem|tudo bom|beleza|"
                r"conta (?:uma|um|ai)|sabia que|adivinha)\b|\bkamen\b")
+
+
+def papo_recente():
+    """Ele acabou de conversar (menos de 1 minuto): a proxima frase provavelmente e resposta para ele."""
+    return bool(conversa["falas"]) and time.time() - conversa["ultima"] < PAPO_CONTINUA_SEG
 
 
 def falando_comigo(texto):
@@ -2859,8 +2867,8 @@ def manter_grande():
         except Exception as e:
             print("Aviso: falha ao preparar o modelo do papo:", e)
         stop_event.wait(20)
-    if carregado_na_placa(CONVERSA_MODEL):
-        descarregar_modelo(CONVERSA_MODEL)
+    # ao fechar, nao descarrega: o prazo de 10 min (renovar) tira sozinho se o assistente nao voltar,
+    # e reabrir logo aproveita o modelo ja carregado em vez de ler 5 GB do disco de novo
 
 
 def renovar(nome):
@@ -3649,8 +3657,6 @@ def main():
         if PAPO_FIXO:
             papo_thread = threading.Thread(target=manter_grande, daemon=True)
             papo_thread.start()
-            import atexit
-            atexit.register(lambda: carregado_na_placa(CONVERSA_MODEL) and descarregar_modelo(CONVERSA_MODEL))
     carregar_lembretes()
 
     threading.Thread(target=refresh_start_apps, daemon=True).start()
@@ -3738,6 +3744,13 @@ def main():
                         winsound.Beep(523, 60)
                         continue
                     comando = tirar_palavra_ativacao(texto)  # "Henshin" no meio nao corta mais a frase
+                    if not comando.strip() and comando != texto:  # so "Henshin": avisa que ja esta ouvindo
+                        status("Henshin com a sessão já ativa: avisando que está ouvindo.")
+                        speak("Tô aqui! Pode falar.")
+                        drain_queue()
+                        ultima = time.time()
+                        preroll.clear()
+                        continue
                     if comando.strip():
                         interaction(stt, comando=comando)
                         ultima = time.time()
