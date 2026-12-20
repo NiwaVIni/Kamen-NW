@@ -3426,7 +3426,7 @@ def tratar_conversa(text):
     r = comando_memoria(text.strip(), n)
     if r is not None:
         return r
-    for funcao in (lambda: comando_promocao(text), lambda: comando_onde(text), lambda: comando_secretaria(normalize(limpar_pedido(text)))):
+    for funcao in (lambda: comando_temporada(text), lambda: comando_promocao(text), lambda: comando_onde(text), lambda: comando_secretaria(normalize(limpar_pedido(text)))):
         r = funcao()
         if r is not None:
             return r
@@ -3892,6 +3892,83 @@ def comando_onde(text):
         print("Erro ao procurar onde assistir:", e)
         return "Não consegui consultar os catálogos agora. Tenta de novo daqui a pouquinho."
     r = aviso + r
+    lembrar_no_papo(text, r)
+    return r
+
+
+TEMPORADAS = [("WINTER", "janeiro"), ("SPRING", "abril"), ("SUMMER", "julho"), ("FALL", "outubro")]
+
+
+def animes_anilist(filtro, variaveis, ordem="POPULARITY_DESC"):
+    tipos = {"a": "Int", "b": "Int", "t": "MediaSeason", "ano": "Int"}  # so as usadas: o AniList recusa variavel sobrando
+    consulta = ("query(" + ",".join(f"${k}:{tipos[k]}" for k in variaveis) + "){Page(perPage:50){"
+                + filtro.replace("ORDEM", ordem) + "}}")
+    return enviar_json("https://graphql.anilist.co", {"query": consulta, "variables": variaveis})["data"]["Page"]
+
+
+CAMPOS_ANIME = ("title{romaji english} format isAdult popularity startDate{year month day} "
+                "externalLinks{site type} relations{edges{relationType}}")
+
+
+def servicos_do_anime(m):
+    """Servicos do AniList que existem no Brasil (o titulo em si pode nao estar liberado aqui)."""
+    nomes = {"Crunchyroll": "Crunchyroll", "Netflix": "Netflix", "Disney Plus": "Disney Plus", "Amazon Prime Video": "Prime Video",
+             "Prime Video": "Prime Video", "Max": "HBO Max", "HBO Max": "HBO Max"}
+    return list(dict.fromkeys(nomes[x["site"]] for x in m["externalLinks"] if x["type"] == "STREAMING" and x["site"] in nomes))
+
+
+def comando_temporada(text):
+    """'Quais os lancamentos de anime da temporada?', 'animes da proxima temporada', 'que anime sai hoje?'."""
+    n = normalize(text)
+    if not re.search(r"\banimes?\b", n):
+        return None
+    dia = re.search(r"\b(?:sa[ie]\w*|lanc\w+|estrei\w+|episodios?|passa\w*|tem)\b.*\b(hoje|amanha)\b|\b(hoje|amanha)\b.*\b(?:sai|lanca|estreia|episodio)\w*", n)
+    epoca = re.search(r"\b(?:nova|atual|proxima|essa|desta|dessa|da|de) temporada\b(?! (?:de|do|da) (?!anime|lancamento|agora|janeiro|abril|julho|outubro))"
+                      r"|\blancamentos?\b|\bestreias?\b|\banimes? (?:novos?|lancando|em lancamento)\b|\bnovos animes\b", n)
+    if not (dia or epoca):
+        return None
+    hoje = datetime.date.today()
+    status("vendo os lançamentos de anime (AniList, sem abrir navegador)")
+
+    def nome(m):
+        return m["title"]["english"] or m["title"]["romaji"]
+
+    def onde(m):
+        s = servicos_do_anime(m)
+        return f"{nome(m)}, {'na ' if s[0] in ('Crunchyroll', 'Netflix') else 'no '}{juntar(s[:2])}" if s else nome(m)
+    try:
+        if dia:
+            alvo = hoje + datetime.timedelta(days="amanha" in n)
+            inicio = int(datetime.datetime.combine(alvo, datetime.time()).timestamp())
+            d = animes_anilist("airingSchedules(airingAt_greater:$a,airingAt_lesser:$b){episode media{" + CAMPOS_ANIME + "}}",
+                               {"a": inicio - 1, "b": inicio + 86400})["airingSchedules"]
+            d = sorted((x for x in d if not x["media"]["isAdult"]), key=lambda x: -x["media"]["popularity"])[:5]
+            quando = "Amanhã" if "amanha" in n else "Hoje"
+            r = (f"{quando} sai: " + "; ".join(f"{onde(x['media'])}, episódio {x['episode']}" for x in d) + "."
+                 if d else f"{quando} não vi episódio novo na lista.")
+        else:
+            i, ano = (hoje.month - 1) // 3, hoje.year
+            if re.search(r"\bproxima\b|\bque vem\b", n):
+                i, ano = (i + 1) % 4, ano + (i == 3)
+            for k, (_, mes) in enumerate(TEMPORADAS):
+                if re.search(rf"\b{mes}\b", n):
+                    ano, i = hoje.year + (k < (hoje.month - 1) // 3), k
+            d = animes_anilist("media(type:ANIME,season:$t,seasonYear:$ano,sort:ORDEM,isAdult:false){" + CAMPOS_ANIME + "}",
+                               {"t": TEMPORADAS[i][0], "ano": ano})["media"]
+            d = [m for m in d if m["format"] in {"TV", "TV_SHORT", "ONA"}]
+            novos = [m for m in d if not any(e["relationType"] == "PREQUEL" for e in m["relations"]["edges"])][:5]
+            volta = [m for m in d if m not in novos and any(e["relationType"] == "PREQUEL" for e in m["relations"]["edges"])][:4]
+            if not novos and not volta:
+                return "Ainda não tem lista dessa temporada."
+            r = f"Temporada de {TEMPORADAS[i][1]} de {ano}. "
+            if novos:
+                r += "Estreias: " + "; ".join(map(onde, novos)) + ". "
+            if volta:
+                r += "Continuações: " + "; ".join(map(onde, volta)) + "."
+            r = r.strip()
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        print("Erro ao ver a temporada:", e)
+        return "Não consegui ver os lançamentos agora. Tenta de novo daqui a pouquinho."
     lembrar_no_papo(text, r)
     return r
 

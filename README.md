@@ -28,6 +28,7 @@ O reconhecimento de voz (Whisper) e o "cérebro" (Ollama) rodam **no seu computa
 | "bota o OBS e o Discord pra funcionar", "o som tá muito alto" | entende pedidos em linguagem livre, até vários de uma vez |
 | "abra a calculadora e clique no cinco" | clica em botões da janela que está na frente |
 | "onde assisto Naruto?", "onde leio o mangá Chainsaw Man?", "onde tem o jogo Hollow Knight?" | fala os serviços oficiais (JustWatch, AniList, Steam, Epic), sem abrir o navegador |
+| "animes da nova temporada", "que anime sai hoje?" | fala os lançamentos e em qual serviço passam (AniList) |
 | "tem promoção de mangá?", "quanto custa o mangá One Piece?" | compara preços de Panini, Livrarias Curitiba, Martins Fontes e NewPOP |
 | "pesquisa a história do samba e me fala" | pesquisa e responde por voz |
 | "qual é a minha agenda?", "como tá meu PC?", "tira um print" | resumo do dia, memória e disco, captura de tela |
