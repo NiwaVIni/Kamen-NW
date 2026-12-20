@@ -3426,7 +3426,7 @@ def tratar_conversa(text):
     r = comando_memoria(text.strip(), n)
     if r is not None:
         return r
-    for funcao in (lambda: comando_onde(text), lambda: comando_secretaria(normalize(limpar_pedido(text)))):
+    for funcao in (lambda: comando_promocao(text), lambda: comando_onde(text), lambda: comando_secretaria(normalize(limpar_pedido(text)))):
         r = funcao()
         if r is not None:
             return r
@@ -3682,10 +3682,10 @@ def anime_no_youtube(*titulos):
     return False
 
 
-def onde_videos(titulo, so_alternativos=False, anime=False, serie=False):
+def onde_videos(titulo, so_alternativos=False, anime=False, serie=False, portugues=False):
     consulta = ('query($t:String!){popularTitles(country:BR,first:20,filter:{searchQuery:$t}){edges{node{objectType '
                 'content(country:BR,language:"pt-BR"){title originalTitle originalReleaseYear} '
-                'offers(country:BR,platform:WEB){monetizationType package{clearName}}}}}}')
+                'offers(country:BR,platform:WEB){monetizationType package{clearName} subtitleLanguages audioLanguages}}}}}')
     d = enviar_json("https://apis.justwatch.com/graphql", {"query": consulta, "variables": {"t": titulo}})
     achados = [(parecido(titulo, e["node"]["content"]["title"], e["node"]["content"].get("originalTitle")), e["node"])
                for e in d["data"]["popularTitles"]["edges"]]
@@ -3701,6 +3701,7 @@ def onde_videos(titulo, so_alternativos=False, anime=False, serie=False):
     c = no["content"]
     nome = titulo if parecido(titulo, c["title"]) < 0.6 else c["title"]  # "Breaking Bad", nao "Ruptura Total"
     grupos = {"gratis": [], "assinatura": [], "loja": []}
+    idioma = {}  # servico -> {"legendado", "dublado"}, so o que o catalogo confirma
     for o in no["offers"]:
         servico = re.sub(r"\s+(?:(?:Standard |Basic )?with Ads|Amazon Channel|Apple TV Channel)\s*$", "", o["package"]["clearName"])
         servico = {"Amazon Prime Video": "Prime Video", "Amazon Video": "Prime Video"}.get(servico, servico)
@@ -3711,22 +3712,35 @@ def onde_videos(titulo, so_alternativos=False, anime=False, serie=False):
         g = "gratis" if tipo in {"ADS", "FREE"} and not pago_com_anuncio else "loja" if tipo in {"BUY", "RENT"} else "assinatura"
         if servico not in grupos[g]:
             grupos[g].append(servico)
+        if g != "loja":
+            for campo, rotulo in (("subtitleLanguages", "legendado"), ("audioLanguages", "dublado")):
+                if any(lingua.startswith("pt") for lingua in o.get(campo) or []):
+                    idioma.setdefault(servico, set()).add(rotulo)
     if anime and anime_no_youtube(titulo, c.get("originalTitle")):
         grupos["gratis"].append("YouTube, em canal oficial, mas pode ter bloqueio de região")
-    diretos = [x for x in grupos["assinatura"] if " pel" not in x] or grupos["assinatura"]
-    outros, famosas = [x for x in diretos if x not in FAMOSAS][:4], [x for x in diretos if x in FAMOSAS][:4]
+    # canal dentro do Prime Video so conta quando o servico nao aparece sozinho (ou quando e ele que tem portugues)
+    diretos = [x for x in grupos["assinatura"] if " pel" not in x or x in idioma and x.split(" pel")[0] not in idioma
+               or x.split(" pel")[0] not in grupos["assinatura"]]
+    diretos = [x for x in diretos if not any(y.split(" pel")[0] == x and y != x and y in idioma and x not in idioma for y in diretos)]
+    diretos.sort(key=lambda x: x not in idioma)
+    outros, famosas = ([x for x in diretos if (x.split(" pel")[0] in FAMOSAS) == famosa][:4] for famosa in (False, True))
+
+    def com_idioma(nomes):
+        return juntar(x + (f" {' e '.join(sorted(idioma[x], reverse=True))} em português" if x in idioma else "") for x in nomes)
     ano = f", de {c['originalReleaseYear']}" if c.get("originalReleaseYear") else ""
     if not any(grupos.values()):
         return f"Achei {nome}{ano}, mas não tá em nenhum serviço oficial do Brasil agora."
     partes = []
     if grupos["gratis"]:
-        partes.append("De graça: " + juntar(grupos["gratis"][:4]) + ".")
+        partes.append("De graça: " + com_idioma(grupos["gratis"][:4]) + ".")
     if outros:
-        partes.append("Fora das mais famosas: " + juntar(outros) + ".")
+        partes.append("Fora das mais famosas: " + com_idioma(outros) + ".")
     if famosas and not (so_alternativos and partes):
-        partes.append(("Fora das famosas não achei, só em " if so_alternativos else "Nas famosas: ") + juntar(famosas) + ".")
+        partes.append(("Fora das famosas não achei, só em " if so_alternativos else "Nas famosas: ") + com_idioma(famosas) + ".")
     if grupos["loja"] and not (grupos["gratis"] or diretos):
         partes.append("Só pra alugar ou comprar: " + juntar(grupos["loja"][:4]) + ".")
+    if portugues and (diretos or grupos["gratis"]) and not idioma:
+        partes.append("O catálogo não confirma legenda em português nesses, então confere no app antes.")
     return f"Achei {nome}{ano}. " + " ".join(partes)
 
 
@@ -3829,7 +3843,7 @@ def pedido_de_onde(text):
     sobra = (r"^\s*(?:o|a|os|as|um|uma|uns|umas|de|do|da|dos|das|pra|para|em|no|na|me|eu|que|e|tipo|algum\w*|bons?|boas?|melhor\w*|"
              r"variad\w+|outr[oa]s?|animes?|series?|filmes?|desenhos?|doramas?|novelas?|documentarios?|mangas?|manhwas?|manhuas?|"
              r"webtoons?|quadrinhos?|gibis?|hqs?|jogos?|games?|sites?|chamad\w+|ate|mesmo|mim|coisas?)\b\s*")
-    fim = (r"\s*\b(?:de graca|gratis|gratuit\w+|online|dublad\w+|legendad\w+|em portugues|no brasil|hoje|agora|por favor|pra mim|"
+    fim = (r"\s*\b(?:de graca|gratis|gratuit\w+|online|dublad\w+|legendad\w+|(?:com )?legendas?|com|em portugues|no brasil|hoje|agora|por favor|pra mim|"
            r"para mim|completos?|variad\w+|na internet|e|ou|sites?|no pc)\s*$")
     antes = None
     while antes != t:
@@ -3855,7 +3869,8 @@ def comando_onde(text):
             if tipo == "videos":
                 n = normalize(text)
                 r = onde_videos(titulo, bool(re.search(RE_FORA_FAMOSAS + r"|\balternativ", n)), bool(re.search(r"\banimes?\b", n)),
-                                bool(re.search(r"\b(?:animes?|series?|desenhos?|novelas?|doramas?)\b", n)) and "filme" not in n)
+                                bool(re.search(r"\b(?:animes?|series?|desenhos?|novelas?|doramas?)\b", n)) and "filme" not in n,
+                                bool(re.search(r"\b(?:animes?|legenda\w*|dubla\w*|portugues)\b", n)))
             else:
                 r = {"jogos": onde_jogos, "mangas": onde_mangas}[tipo](titulo)
             if r is None:
@@ -3877,6 +3892,72 @@ def comando_onde(text):
         print("Erro ao procurar onde assistir:", e)
         return "Não consegui consultar os catálogos agora. Tenta de novo daqui a pouquinho."
     r = aviso + r
+    lembrar_no_papo(text, r)
+    return r
+
+
+def precos_da_panini(caminho):
+    """[(nome, preco, preco antigo)] de uma pagina publica da Panini. So paginas que o robots.txt deles libera."""
+    import html
+    req = urllib.request.Request("https://panini.com.br/" + caminho, headers={"User-Agent": "Mozilla/5.0"})
+    with urllib.request.urlopen(req, timeout=20) as r:
+        pagina = r.read().decode("utf-8", "ignore")
+    achados = []
+    for item in re.split(r'<li[^>]*class="[^"]*product-item\b', pagina)[1:]:
+        nome = re.search(r'class="product-item-link"[^>]*>\s*([^<]+?)\s*</a>', item)
+        precos = {tipo: float(v) for v, tipo in re.findall(r'data-price-amount="([\d.]+)"\s*data-price-type="(\w+)"', item)}
+        if nome and "finalPrice" in precos:
+            achados.append((html.unescape(nome.group(1)), precos["finalPrice"], precos.get("oldPrice", precos["finalPrice"])))
+    return achados
+
+
+def comando_promocao(text):
+    """'Tem promocao de manga?', 'manga do Berserk ta em promocao?'. So fala; nao abre nem compra nada."""
+    n = normalize(text)
+    if not (re.search(r"\b(?:promoc\w+|descontos?|ofertas?|barat\w+|comprar|precos?|quanto (?:custa|ta|esta))\b", n) and re.search(RE_TIPO["mangas"], n)):
+        return None
+    titulo = re.sub(r"\b(?:promoc\w+|descontos?|ofertas?|mais|barat\w+|comprar|precos?|quanto|custa|ta|esta|tem|tao|estao|ver|veja|olha\w*|"
+                    r"procur\w+|pesquis\w+|busc\w+|busque|ach\w+|onde|aonde|eu|posso|quero|queria|consigo|me|fal\w+|diz|quais|qual|que|alguma?s?|uns|umas|"
+                    r"sites?|lojas?|mangas?|volumes?|hoje|agora|ai|kamen|boas?|bons?|por favor|pra mim|para mim|de|do|da|dos|das|em|no|na|"
+                    r"pra|para|com|e|o|a|os|as|um|uma)\b", " ", n)
+    titulo = re.sub(r"\s+", " ", titulo).strip()
+    status(f"vendo preços de mangá: {titulo or 'promoções'} (sem abrir navegador)")
+    itens = []
+    try:
+        itens = precos_da_panini("planet-manga/" + titulo.replace(" ", "-")) if titulo else []
+    except (OSError, ValueError):
+        pass  # sem pagina propria: procura na lista de descontos
+    try:
+        if titulo and not itens:
+            itens = precos_da_panini("planet-manga")  # destaques e lancamentos
+        itens += precos_da_panini("desconto-manga")
+    except (OSError, ValueError) as e:
+        print("Erro ao ver promoções:", e)
+        if not itens:
+            return "Não consegui ver os preços da Panini agora. Tenta de novo daqui a pouquinho."
+    if titulo:
+        itens = [x for x in itens if all(w in normalize(x[0]) for w in titulo.split())]
+    obras = {}  # "Naruto Gold Vol. 26" e "Vol. 6" viram uma obra so
+    for nome, preco, antigo in dict.fromkeys(itens):
+        m = re.match(r"(.+?)(?:\s*-)?\s*(?:vol(?:ume)?\.?\s*)?(\d+)$", nome, re.I)
+        obras.setdefault((m.group(1) if m else nome, preco, antigo), []).append(int(m.group(2)) if m else None)
+
+    def dinheiro(v):
+        return reais(round(v * 100))
+    ofertas = [(k, v) for k, v in obras.items() if k[1] < k[2]]
+    if ofertas:
+        frases = []
+        for (obra, preco, antigo), vols in ofertas[:3]:
+            vols = [str(v) for v in sorted(v for v in vols if v is not None)]
+            extra = (", volume " if len(vols) == 1 else ", volumes ") + juntar(vols[:5]) if vols else ""
+            frases.append(f"{obra}{extra}, de {dinheiro(antigo)} por {dinheiro(preco)}")
+        r = "Promoção na Panini: " + "; ".join(frases) + "."
+    elif obras:
+        menor = min(obras, key=lambda k: k[1])
+        r = f"{menor[0]} não achei em promoção na Panini. O mais barato da página tá {dinheiro(menor[1])}."
+    else:
+        r = (f"Não achei {titulo} na página de mangás da Panini." if titulo else "Não vi promoção de mangá na Panini agora.")
+    r += " Vale comparar com Amazon, JBC e NewPOP." if not ofertas else ""
     lembrar_no_papo(text, r)
     return r
 
