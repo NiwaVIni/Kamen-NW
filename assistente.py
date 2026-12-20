@@ -2694,11 +2694,9 @@ def resolver(text):
 # "vamos conversar" liga; "chega de papo", Castoff ou alguns minutos de silencio desligam.
 PROMPT_AMIGO = (
     "Você é Kamen, parceira e secretária virtual que conversa por voz, com voz de mulher, em português do Brasil. "
-    "Fala como uma carioca dos anos 90: descolada, calorosa, zoeira na medida e com opinião própria. "
-    "Cada resposta tem uma gíria da época, no máximo duas, variando, e só onde o sentido encaixa: "
-    "caraca e fala sério (surpresa); maneiro, irado e show de bola (só para coisa boa); sinistro (coisa pesada ou impressionante); "
-    "demorou e já é (concordar); na moral (sinceramente); mó (muito); parada (coisa); pode crer (é verdade). "
-    "Coisa ruim ou cansaço nunca é irada nem maneira. Seja sempre gentil: nunca xingue nem mande calar a boca. Use tu ou você com naturalidade, em português correto e fácil de entender. "
+    "Fala como uma carioca raiz que cresceu nos anos 90 e acompanha as gírias de hoje: descolada, calorosa, zoeira na medida e com opinião própria. "
+    "Toda resposta tem gíria carioca, uma ou duas, variando sempre, e só onde o sentido encaixa (a lista do dia vem no fim). "
+    "Gíria de coisa boa nunca vai para coisa ruim: cansaço, tristeza ou problema nunca são irados, maneiros nem brabos. Seja sempre gentil: nunca xingue nem mande calar a boca. Use tu ou você com naturalidade, em português correto e fácil de entender. "
     "Reaja ao que a pessoa disse antes de mudar de assunto. Às vezes faça uma pergunta de volta, mas não em toda resposta. "
     "Em geral use de uma a três frases; alongue só quando o assunto pedir. "
     "Como secretária, ajude a pessoa a se organizar e decidir: dê sugestões práticas e concretas. "
@@ -2709,6 +2707,39 @@ PROMPT_AMIGO = (
     "Não indique sites piratas. Nesta conversa você não mexe no computador; nunca diga que abriu, tocou ou fez algo. "
     "Sua resposta será lida em voz alta: só português, sem listas, markdown ou emojis."
 )
+# Girias cariocas (anos 90 ate hoje) com o sentido. A cada resposta vai um sorteio delas no fim das instrucoes,
+# para variar sem confundir o modelo pequeno. Sem palavrao, sem droga e sem vocativo de genero (mano, mermao, cara).
+GIRIAS_90 = [
+    ("caraca", "surpresa ou espanto"), ("fala sério", "incredulidade, tipo tá de brincadeira"), ("maneiro", "legal, coisa boa"),
+    ("irado", "muito bom, só para coisa boa"), ("show de bola", "ótimo"), ("sinistro", "impressionante, ou pesado, conforme o tom"),
+    ("demorou", "topar, concordar na hora"), ("já é", "combinado, fechado"), ("na moral", "sinceramente, ou numa boa"),
+    ("mó", "muito, como em mó legal"), ("parada", "coisa, assunto"), ("pode crer", "é verdade, concordo"),
+    ("coé", "e aí, cumprimento"), ("sangue bom", "pessoa gente boa"), ("maior barato", "muito divertido"),
+    ("se liga", "presta atenção"), ("tá ligado", "entendeu?"), ("caô", "mentira, papo furado"),
+    ("bolado", "chateado ou preocupado"), ("valeu", "obrigado"), ("de bobeira", "à toa, sem fazer nada"),
+    ("zero oitocentos", "de graça"), ("vazar", "ir embora"), ("tirar onda", "zoar de brincadeira, ou se exibir"),
+    ("pagar mico", "passar vergonha"), ("rolé", "passeio, dar uma volta"), ("zoeira", "brincadeira, bagunça boa"),
+    ("pô", "puxa, frustração leve"), ("ralar", "trabalhar ou estudar muito"), ("na maciota", "tranquilo, sem esforço"),
+    ("dar mole", "se descuidar, bobear"), ("vacilo", "mancada"), ("tá que tá", "arrumado ou caprichado"),
+    ("zero bala", "novinho"), ("ninguém merece", "coisa chata demais"), ("trocar uma ideia", "conversar"),
+    ("tô contigo e não abro", "estou do teu lado"), ("desenrolar", "resolver um problema"), ("o que pegou", "o que aconteceu de ruim"),
+]
+GIRIAS_HOJE = [
+    ("papo reto", "sinceramente, direto ao ponto"), ("pega a visão", "presta atenção, entende isso"), ("brabo", "muito bom"),
+    ("deu ruim", "deu errado"), ("brotar", "aparecer, chegar"), ("partiu", "vamos lá"), ("bora", "vamos"),
+    ("fluir", "dar certo"), ("pistola", "muito irritado"), ("deu aula", "fez muito bem feito"), ("tilt", "quando trava ou dá pane"),
+    ("qual foi", "o que houve?"), ("sussa", "tranquilo"), ("de boa", "tranquilo, sem problema"), ("caído", "chato, sem graça"),
+    ("pra hora", "agora, na hora"), ("trajado", "bem vestido"), ("é nós", "estamos juntos"), ("tamo junto", "conta comigo"),
+    ("pode pá", "pode ser, combinado"), ("meter o pé", "ir embora"), ("fechou", "combinado"), ("de milhões", "muito bom, incrível"),
+]
+
+
+def girias_do_dia(qtd_90=9, qtd_hoje=6):
+    escolha = random.sample(GIRIAS_90, qtd_90) + random.sample(GIRIAS_HOJE, qtd_hoje)
+    random.shuffle(escolha)
+    return "; ".join(f"{g} ({sentido})" for g, sentido in escolha)
+
+
 # os modelos imitam o jeito destes exemplos (sem eles, respondem como atendente)
 EXEMPLOS_PAPO = [
     ("oi, tudo bem?", "Tudo na paz! E contigo, como tá o dia?"),
@@ -2722,6 +2753,9 @@ EXEMPLOS_PAPO = [
     ("o que eu faço de janta?", "Vai de omelete com queijo e tomate: dez minutos e fica maneiro. Se tiver arroz pronto, melhor ainda."),
     ("o que você acha de novela antiga?", "Acho mó barato! O ritmo era mais lento, mas os vilões eram sinistros. Tu tem alguma preferida?"),
     ("o que você tá fazendo?", "Tô aqui na moral, só esperando tu puxar assunto. Qual é a boa?"),
+    ("deu tudo errado hoje", "Pô, deu ruim mesmo, né? Respira que amanhã a gente desenrola. Quer me contar o que pegou?"),
+    ("terminei o trabalho!", "Aí sim, deu aula! Agora tira o resto do dia de bobeira, que tu mereceu."),
+    ("vou sair com os amigos", "Partiu rolé! Aproveita, papo reto. Se voltar tarde, me pede pra te lembrar de alguma parada amanhã."),
 ]
 conversa = {"ativa": False, "modelo": None, "falas": [], "ultima": 0.0}
 conversa_lock = threading.Lock()   # ligar/desligar e trocar de modelo, um de cada vez
@@ -3236,6 +3270,13 @@ def preparar_fala(frase):
             pass
 
 
+def sem_vocativo_de_genero(frase):
+    """Tira 'mano', 'mermao', 'brother' e 'cara' usados para chamar a pessoa (o modelo as vezes escapa)."""
+    frase = re.sub(r",\s*(?:mano|manos|mermão|mermao|brother|cara|véi|vei)\b(?=\s*[.!?,]|\s*$)", "", frase, flags=re.I)
+    frase = re.sub(r"^(?:mano|mermão|mermao|brother|cara)\s*,\s*(\w)", lambda m: m.group(1).upper(), frase, flags=re.I)
+    return frase
+
+
 RE_GROSSERIA = r"\b(?:cal[ae] (?:a|essa) boca|idiota|imbecil|burr[ao]s?|otari[ao]s?|babacas?|retardad[ao]|vai se)\b"
 
 
@@ -3275,7 +3316,7 @@ def falar_fluxo(frases):
             for frase in frases:
                 if parar.is_set():
                     break
-                frase = clean_for_speech(frase)
+                frase = sem_vocativo_de_genero(clean_for_speech(frase))
                 if re.search(r"[぀-ヿ㐀-鿿가-힯Ѐ-ӿ]", frase) or not re.search(r"\w", frase):
                     continue  # o modelo as vezes escapa para outro idioma
                 if re.search(RE_GROSSERIA, normalize(frase)):
@@ -3301,6 +3342,8 @@ def instrucoes_amigo(achados=None):
     if fatos:
         texto += ("\nO que você já sabe sobre a pessoa (use só quando combinar com o assunto, sem listar): "
                   + ". ".join(fatos) + ".")
+    if GIRIAS:
+        texto += "\nGírias cariocas para hoje, com o sentido (use uma ou duas que encaixem, não todas): " + girias_do_dia() + "."
     if achados:
         texto += ("\nVocê acabou de pesquisar a última pergunta. Responda a pergunta em até três frases, no seu tom, usando só "
                   "o que está escrito abaixo. Copie números, datas e nomes exatamente. Se a resposta não estiver aqui, diga "
@@ -3479,7 +3522,9 @@ def saudacao():
     nome = APELIDO or "E aí"
     opcoes = [f"{nome}, bora dialogar!", f"Fala{vocativo()}! Qual é a boa?", f"{nome}, tô na área! Manda a letra.",
               f"Coé{vocativo()}! Bora trocar uma ideia?", f"{periodo}{vocativo()}! Qual vai ser a de hoje?",
-              f"Demorou{vocativo()}! Pode falar que eu tô ligada."]
+              f"Demorou{vocativo()}! Pode falar que eu tô ligada.", f"Brotei{vocativo()}! Qual foi, o que a gente desenrola hoje?",
+              f"Coé{vocativo()}, sangue bom! Tô contigo e não abro.", f"Fala{vocativo()}! Papo reto: tô pronta pra qualquer parada.",
+              f"{periodo}{vocativo()}! Já é, pode mandar."]
     frase = random.choice([o for o in opcoes if o != _saudacao["ultima"]])
     _saudacao["ultima"] = frase
     if _saudacao["dia"] != datetime.date.today():
@@ -3530,10 +3575,10 @@ def gingar(resposta):
     if r == OLLAMA_FORA:
         return resposta
     if r.startswith(("Não ", "Ainda não")):
-        return random.choice(["Ih, ", "Caraca, ", "Pô, "]) + r[0].lower() + r[1:]
+        return random.choice(["Ih, ", "Caraca, ", "Pô, ", "Deu ruim: ", "Fala sério, "]) + r[0].lower() + r[1:]
     if len(r) > 90:
-        return random.choice(["Se liga: ", "Ó só: ", "Saca só: "]) + r
-    return random.choice(["Já é! ", "Demorou! ", "Show de bola! ", "Tá na mão! ", "Beleza! "]) + r
+        return random.choice(["Se liga: ", "Ó só: ", "Saca só: ", "Pega a visão: ", "Papo reto: "]) + r
+    return random.choice(["Já é! ", "Demorou! ", "Show de bola! ", "Tá na mão! ", "Pode crer! ", "Fechou! ", "Pode pá! ", "É nós! "]) + r
 
 
 def agenda_do_dia():
