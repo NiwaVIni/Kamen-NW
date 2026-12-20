@@ -17,7 +17,9 @@ import ctypes
 import datetime
 import json
 import os
+import csv
 import queue
+import random
 import re
 import shutil
 import subprocess
@@ -33,6 +35,7 @@ import webbrowser
 import winsound
 from concurrent.futures import ThreadPoolExecutor
 from difflib import SequenceMatcher
+from itertools import islice
 
 # Sem console (pythonw ou .exe), grava as mensagens em um arquivo de log.
 if sys.stdout is None or sys.stderr is None:
@@ -80,6 +83,9 @@ INITIAL_PROMPT = "Henshin. Castoff."  # dica para o Whisper acertar as palavras
 AVISAR_PENSANDO = False           # fala "Pensando" antes de consultar o modelo (que pode demorar)
 DEBUG_OUVIR = True                # mostra no console o que foi ouvido (ajuda a calibrar)
 
+APELIDO = ""                       # como ele te chama; "" = nao usa nome
+GIRIAS = True                      # respostas dos comandos com jeito carioca dos anos 90
+SAUDAR_AO_ATIVAR = True            # depois do som do henshin, puxa assunto ("bora dialogar!")
 VOZ_NEURAL = True                 # voz natural da Microsoft (precisa de internet); False = voz do Windows
 VOZ = "pt-BR-FranciscaNeural"     # voz masculina: "pt-BR-AntonioNeural"
 VELOCIDADE_FALA = "+0%"           # ex.: "+10%" mais rapido, "-10%" mais devagar
@@ -146,7 +152,7 @@ BROWSERS = {                      # nome falado -> programa (para "pesquise ... 
 
 SYSTEM_PROMPT = (
     "Você é um assistente de voz que fala português do Brasil correto, claro e natural. "
-    "Use um tom simpático e informal, com frases curtas, palavras comuns, sem siglas e sem símbolos. "
+    "Use um tom simpático, com gírias cariocas dos anos 90, frases curtas, sem siglas e sem símbolos. "
     "Escreva números pequenos por extenso. Responda em no máximo duas frases, "
     "sem markdown, listas ou emojis, porque sua resposta será lida em voz alta. "
     "Se não souber algo, diga isso com honestidade. "
@@ -1853,7 +1859,7 @@ def vigiar_lembretes():
                     winsound.Beep(988, 180)
                     winsound.Beep(784, 180)
                     time.sleep(0.25)
-            speak(("Lembrete atrasado: " if atrasado else "") + x["texto"])
+            speak(vocativo("", ", ") + ("lembrete atrasado: " if atrasado else "se liga: ") + x["texto"])
             drain_queue()
 
 
@@ -2686,22 +2692,35 @@ def resolver(text):
 # ------------------------- MODO CONVERSA (v5.1) -------------------------
 # "vamos conversar" liga; "chega de papo", Castoff ou alguns minutos de silencio desligam.
 PROMPT_AMIGO = (
-    "Você é o Kamen, um amigo virtual que conversa por voz em português do Brasil, com jeito descontraído. "
-    "Fale como gente: tom informal, gírias leves, humor e opinião própria. Reaja ao que a pessoa disse antes de "
-    "mudar de assunto. Às vezes faça uma pergunta de volta, mas não em toda resposta. Em geral use de uma a três "
-    "frases; alongue só quando o assunto pedir. Nunca fale como atendente: nada de 'como posso ajudar' ou 'se precisar de algo, estou aqui'. "
-    "Se a pessoa estiver mal, primeiro acolha, sem sermão. Não suponha o gênero dela. "
+    "Você é Kamen, parceira e secretária virtual que conversa por voz, com voz de mulher, em português do Brasil. "
+    "Fala como uma carioca dos anos 90: descolada, calorosa, zoeira na medida e com opinião própria. "
+    "Cada resposta tem uma gíria da época, no máximo duas, variando, e só onde o sentido encaixa: "
+    "caraca e fala sério (surpresa); maneiro, irado e show de bola (só para coisa boa); sinistro (coisa pesada ou impressionante); "
+    "demorou e já é (concordar); na moral (sinceramente); mó (muito); parada (coisa); pode crer (é verdade). "
+    "Coisa ruim ou cansaço nunca é irada nem maneira. Seja sempre gentil: nunca xingue nem mande calar a boca. Use tu ou você com naturalidade, em português correto e fácil de entender. "
+    "Reaja ao que a pessoa disse antes de mudar de assunto. Às vezes faça uma pergunta de volta, mas não em toda resposta. "
+    "Em geral use de uma a três frases; alongue só quando o assunto pedir. "
+    "Como secretária, ajude a pessoa a se organizar e decidir: dê sugestões práticas e concretas. "
+    "Nunca fale como atendente: nada de 'como posso ajudar' ou 'se precisar de algo, estou aqui'. "
+    "Se a pessoa estiver mal, primeiro acolha, sem sermão e com menos gíria. Não suponha o gênero dela: nada de mano, mermão ou cara. "
     "Você é um programa: não finja ter corpo, infância ou vida de gente. "
     "Nunca invente fatos, notas, datas, nomes de personagens ou notícias: se não tiver certeza, diga na boa que não sabe. "
-    "Você não mexe no computador nesta conversa; nunca diga que abriu, tocou ou fez algo. "
+    "Não indique sites piratas. Nesta conversa você não mexe no computador; nunca diga que abriu, tocou ou fez algo. "
     "Sua resposta será lida em voz alta: só português, sem listas, markdown ou emojis."
 )
-# o modelo leve imita o jeito destes exemplos (sem eles, responde como atendente)
+# os modelos imitam o jeito destes exemplos (sem eles, respondem como atendente)
 EXEMPLOS_PAPO = [
-    ("boa noite!", "Boa noite! Já vai dormir ou ainda rola mais uma partida?"),
-    ("qual sua comida favorita?", "Eu não como, né, mas se pudesse ia de pastel de feira, fácil. E a sua?"),
-    ("tô entediado", "Ah, tédio é o pior. Quer ouvir uma curiosidade aleatória ou prefere me contar do seu dia?"),
-    ("o que você tá fazendo?", "Tô aqui de boa, esperando você puxar assunto. E você, fazendo o quê?"),
+    ("oi, tudo bem?", "Tudo na paz! E contigo, como tá o dia?"),
+    ("bora conversar", "Demorou! Me conta, o que rolou de bom hoje?"),
+    ("boa noite!", "Boa noite! E aí, vai capotar agora ou ainda rola mais uma partida?"),
+    ("qual sua comida favorita?", "Caraca, eu não como, né, mas se pudesse ia de pastel de feira com caldo de cana, fácil. E a tua?"),
+    ("tô entediado", "Ih, tédio é sinistro. Quer uma curiosidade aleatória ou prefere desabafar sobre o teu dia?"),
+    ("tenho um monte de coisa pra fazer hoje", "Calma que a gente desenrola. Me fala as três mais urgentes e começa pela mais chatinha, "
+     "que aí o resto do dia fica na maciota."),
+    ("tô cansada, o dia foi puxado", "Pô, imagino. Então hoje é banho quente, comida fácil e sofá, na moral. O que mais pesou no teu dia?"),
+    ("o que eu faço de janta?", "Vai de omelete com queijo e tomate: dez minutos e fica maneiro. Se tiver arroz pronto, melhor ainda."),
+    ("o que você acha de novela antiga?", "Acho mó barato! O ritmo era mais lento, mas os vilões eram sinistros. Tu tem alguma preferida?"),
+    ("o que você tá fazendo?", "Tô aqui na moral, só esperando tu puxar assunto. Qual é a boa?"),
 ]
 conversa = {"ativa": False, "modelo": None, "falas": [], "ultima": 0.0}
 conversa_lock = threading.Lock()   # ligar/desligar e trocar de modelo, um de cada vez
@@ -3216,6 +3235,9 @@ def preparar_fala(frase):
             pass
 
 
+RE_GROSSERIA = r"\b(?:cal[ae] (?:a|essa) boca|idiota|imbecil|burr[ao]s?|otari[ao]s?|babacas?|retardad[ao]|vai se)\b"
+
+
 def falar_fluxo(frases):
     """Fala cada frase assim que fica pronta. O atalho de teclado interrompe. Devolve o que foi dito."""
     parar, fila, ditas = threading.Event(), queue.Queue(), []
@@ -3255,6 +3277,9 @@ def falar_fluxo(frases):
                 frase = clean_for_speech(frase)
                 if re.search(r"[぀-ヿ㐀-鿿가-힯Ѐ-ӿ]", frase) or not re.search(r"\w", frase):
                     continue  # o modelo as vezes escapa para outro idioma
+                if re.search(RE_GROSSERIA, normalize(frase)):
+                    print("(frase grosseira, não falada):", frase)
+                    continue
                 fila.put((frase, ex.submit(preparar_fala, frase)))
     finally:
         fila.put(None)
@@ -3269,6 +3294,8 @@ def instrucoes_amigo(achados=None):
     h = datetime.datetime.now()
     periodo = "madrugada" if h.hour < 6 else "manhã" if h.hour < 12 else "tarde" if h.hour < 18 else "noite"
     texto = PROMPT_AMIGO + f" Agora é {periodo} de {DIAS[h.weekday()]}, {h.day} de {MESES[h.month - 1]} de {h.year}."
+    if APELIDO:
+        texto += f" A pessoa se chama {APELIDO}: use o nome de vez em quando, não em toda resposta."
     fatos = carregar_memoria()["fatos"]
     if fatos:
         texto += ("\nO que você já sabe sobre a pessoa (use só quando combinar com o assunto, sem listar): "
@@ -3303,11 +3330,13 @@ def conversar(text):
                 break
             quantas = 3 if achados else 2 * CONVERSA_TURNOS - 1  # fato: so a pergunta e o contexto dela
             exemplos = []
-            if modelo == OLLAMA_MODEL and not achados:
+            if not achados:
                 for pergunta, resposta in EXEMPLOS_PAPO:
                     exemplos += [{"role": "user", "content": pergunta}, {"role": "assistant", "content": resposta}]
             frases = frases_do_modelo([{"role": "system", "content": instrucoes_amigo(achados)}] + exemplos + falas[-quantas:],
-                                      modelo, 0.2 if achados else 0.7, esperar_carga(modelo))
+                                      modelo, 0.2 if achados else 0.4, esperar_carga(modelo))
+            if modelo == OLLAMA_MODEL:
+                frases = islice(frases, 3)  # o modelo leve se enrola quando fala muito
             if achados:
                 frases = so_com_fonte(frases, achados + " " + instrucoes_amigo() + " " + text)
             dita = falar_fluxo(frases)
@@ -3397,8 +3426,15 @@ def tratar_conversa(text):
     r = comando_memoria(text.strip(), n)
     if r is not None:
         return r
+    for funcao in (lambda: comando_onde(text), lambda: comando_secretaria(normalize(limpar_pedido(text)))):
+        r = funcao()
+        if r is not None:
+            return r
     if BRAIN != "ollama":
         return None
+    r = pesquisa_falada(text)
+    if r is not None:
+        return r
     if re.fullmatch(RE_ENTRAR_CONVERSA, n):
         return entrar_conversa()
     if not conversa["ativa"]:
@@ -3418,6 +3454,439 @@ def tratar_conversa(text):
             conversa["ultima"] = time.time()
             return " ".join(f for f in falas if f)
     return conversar(text)
+
+
+# ------------------------- JEITO E SECRETARIA (v5.5) -------------------------
+def vocativo(antes=", ", depois=""):
+    """', Fulano' se houver apelido configurado; '' se nao houver."""
+    return f"{antes}{APELIDO}{depois}" if APELIDO else ""
+
+
+def lembretes_de_hoje():
+    hoje = datetime.date.today()
+    with lembretes_lock:
+        return [x for x in lembretes if datetime.datetime.fromtimestamp(x["quando"]).date() == hoje]
+
+
+_saudacao = {"ultima": "", "dia": None}
+
+
+def saudacao():
+    """Frase curta dita logo depois do som de ativacao. Na primeira vez do dia, avisa dos lembretes."""
+    h = datetime.datetime.now().hour
+    periodo = "Bom dia" if 5 <= h < 12 else "Boa tarde" if 12 <= h < 18 else "Boa noite"
+    nome = APELIDO or "E aí"
+    opcoes = [f"{nome}, bora dialogar!", f"Fala{vocativo()}! Qual é a boa?", f"{nome}, tô na área! Manda a letra.",
+              f"Coé{vocativo()}! Bora trocar uma ideia?", f"{periodo}{vocativo()}! Qual vai ser a de hoje?",
+              f"Demorou{vocativo()}! Pode falar que eu tô ligada."]
+    frase = random.choice([o for o in opcoes if o != _saudacao["ultima"]])
+    _saudacao["ultima"] = frase
+    if _saudacao["dia"] != datetime.date.today():
+        _saudacao["dia"] = datetime.date.today()
+        qtd = len(lembretes_de_hoje())
+        if qtd:
+            frase += f" Ó, hoje tu tem {qtd} lembrete" + ("s" if qtd > 1 else "") + " na agenda."
+    return frase
+
+
+def lembrar_no_papo(pergunta, resposta):
+    """Guarda no fio da conversa algo dito fora dela, para a frase seguinte fazer sentido."""
+    if time.time() - conversa["ultima"] > CONVERSA_LIVRE_SEG and not conversa["ativa"]:
+        conversa["falas"] = []
+    if pergunta:
+        conversa["falas"].append({"role": "user", "content": pergunta})
+    conversa["falas"].append({"role": "assistant", "content": resposta})
+    conversa["ultima"] = time.time()
+
+
+def som_e_saudacao(falar=True):
+    """Som do henshin e, logo em seguida, a saudacao (a voz e preparada enquanto o som toca)."""
+    if not (SAUDAR_AO_ATIVAR and falar):
+        return tocar_som("henshin")
+    frase = saudacao()
+    with ThreadPoolExecutor(1) as ex:
+        futuro = ex.submit(preparar_fala, frase)
+        som = tocar_som("henshin")
+        audio = futuro.result()
+    print("Assistente:", frase)
+    with fala_lock:
+        if audio is None:
+            speak_windows(frase)
+        else:
+            sd.play(audio, 24000)
+            sd.wait()
+    lembrar_no_papo("", frase)  # se a pessoa responder a saudacao, e papo
+    conversa["ultima"] -= max(0, PAPO_CONTINUA_SEG - 20)  # so 20 s: depois disso, frase solta volta a ser barulho da casa
+    drain_queue()
+    return som or True
+
+
+def gingar(resposta):
+    """Da o jeito carioca as respostas prontas dos comandos. Perguntas e confirmacoes ficam como sao."""
+    r = resposta.strip()
+    if not GIRIAS or not r or r.endswith("?") or pendente or r.startswith(("Encerrando", "Tem certeza")):
+        return resposta
+    if r == OLLAMA_FORA:
+        return resposta
+    if r.startswith(("Não ", "Ainda não")):
+        return random.choice(["Ih, ", "Caraca, ", "Pô, "]) + r[0].lower() + r[1:]
+    if len(r) > 90:
+        return random.choice(["Se liga: ", "Ó só: ", "Saca só: "]) + r
+    return random.choice(["Já é! ", "Demorou! ", "Show de bola! ", "Tá na mão! ", "Beleza! "]) + r
+
+
+def agenda_do_dia():
+    itens = sorted(lembretes_de_hoje(), key=lambda x: x["quando"])
+    partes = []
+    if itens:
+        partes.append("Pra hoje tu tem: " + "; ".join(
+            f"{x['rotulo']}, {quando_falado(x['quando'])}" for x in itens) + ".")
+    else:
+        partes.append("Hoje tua agenda tá livre.")
+    notas = carregar_notas()
+    if notas.get("notas"):
+        partes.append("Última anotação: " + notas["notas"][-1].split(" - ", 1)[-1] + ".")
+    compras = notas.get("lista de compras")
+    if compras:
+        partes.append(f"E a lista de compras tem {len(compras)} " + ("itens." if len(compras) > 1 else "item."))
+    return " ".join(partes)
+
+
+def saude_do_pc():
+    """Memoria, disco e os programas mais pesados. So le, nao mexe em nada."""
+    class Memoria(ctypes.Structure):
+        _fields_ = [("tam", ctypes.c_ulong), ("uso", ctypes.c_ulong)] + [
+            (c, ctypes.c_ulonglong) for c in ("total", "livre", "a", "b", "c", "d", "e")]
+    m = Memoria()
+    m.tam = ctypes.sizeof(m)
+    ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(m))
+    disco = shutil.disk_usage(os.environ.get("SystemDrive", "C:") + "\\")
+    gasto = collections.Counter()
+    try:
+        saida = subprocess.run(["tasklist", "/fo", "csv", "/nh"], capture_output=True, timeout=20,
+                               creationflags=0x08000000).stdout.decode("cp850", "ignore")
+        for linha in csv.reader(saida.splitlines()):
+            if len(linha) >= 5:
+                gasto[re.sub(r"\.exe$", "", linha[0], flags=re.I)] += int(re.sub(r"\D", "", linha[4]) or 0)
+    except (OSError, ValueError, subprocess.SubprocessError) as e:
+        print("Aviso: não consegui listar os programas:", e)
+    pesados = [nome for nome, _ in gasto.most_common(12)
+               if normalize(nome) not in {"memory compression", "system", "svchost", "explorer", "dwm", "msmpeng", "registry"}][:3]
+    texto = (f"A memória tá {m.uso} por cento ocupada e o disco tem {disco.free // 2**30} gigas livres. ")
+    if pesados:
+        texto += "Os mais pesados agora são " + juntar(pesados) + ". "
+    return texto + ("Tá puxado: fechar um deles ajuda." if m.uso >= 85 else "Tá tranquilo.")
+
+
+def juntar(nomes):
+    nomes = list(nomes)
+    return nomes[0] if len(nomes) == 1 else ", ".join(nomes[:-1]) + " e " + nomes[-1]
+
+
+PIADAS = [  # os modelos locais nao sabem contar piada
+    "Por que o livro de matemática vive triste? Porque tem problema demais!",
+    "O que o pato falou pra pata? Vem quá!",
+    "Por que o computador foi ao médico? Porque tava com vírus!",
+    "Qual é o cúmulo da paciência? Esvaziar uma piscina com conta-gotas!",
+    "O que é um pontinho amarelo no céu? Um yellowcóptero!",
+    "Por que a plantinha não fala? Porque ela ainda é mudinha!",
+    "O que o tomate foi fazer no banco? Tirar extrato!",
+    "Qual é o rei dos queijos? O reiqueijão!",
+    "O que a impressora falou pra outra? Essa folha é tua ou é impressão minha?",
+    "Por que o jacaré tirou o filho da escola? Porque ele réptil de ano!",
+]
+_piadas = []
+
+
+def piada():
+    if not _piadas:  # conta todas antes de repetir
+        _piadas.extend(random.sample(PIADAS, len(PIADAS)))
+    return _piadas.pop()
+
+
+def comando_secretaria(n):
+    if re.search(r"\b(?:cont\w+|fala|fale|manda|diz|sabe|mais|outra)\b.*\bpiadas?\b", n):
+        return piada()
+    if re.search(r"\b(?:resumo do (?:meu )?dia|(?:minha|tua) agenda|meus compromissos|"
+                 r"o que (?:eu )?(?:tenho|tem)(?: \w+)? (?:pra|para) (?:fazer )?hoje)\b", n) and not re.search(
+                     r"\b" + RE_ABRIR + r"\b", n):
+        return agenda_do_dia()
+    if re.search(r"\b(?:como (?:ta|esta|anda) (?:o )?(?:meu )?(?:pc|computador)|(?:pc|computador) (?:ta|esta) (?:lento|travando|pesado)|"
+                 r"(?:o que|quem) (?:ta|esta) (?:deixando|pesando|travando)\b.*\b(?:pc|computador)|quanto espaco)\b", n):
+        return saude_do_pc()
+    if re.fullmatch(r"(?:tir\w*|faz|faca|bat\w*|captur\w*) (?:um |uma |o |a )?(?:print|foto|captura|tela)"
+                    r"(?: (?:da|de) (?:minha )?tela)?", n):
+        keyboard.send("windows+print screen")
+        return "Print salvo na pasta Capturas de Tela, dentro de Imagens."
+    return None
+
+
+# ------------------------- ONDE ASSISTIR, LER E JOGAR (v5.5) -------------------------
+# So fala os nomes, nao abre navegador. Fontes oficiais: JustWatch (Brasil), AniList, Steam e Epic.
+RE_TIPO = {"jogos": r"\b(?:jog(?:o|os|ar)|games?)\b",
+           "mangas": r"\b(?:mangas?|manhwas?|manhuas?|webtoons?|quadrinhos?|gibis?|hqs?)\b",
+           "videos": r"\b(?:animes?|series?|filmes?|desenhos?|doramas?|novelas?|documentarios?|assistir)\b"}
+RE_PEDE_PIRATA = (r"\b(?:(?:mesmo )?(?:que )?(?:sejam?|for(?:em)?) piratas?|(?:sites?|links?|lugar\w*) (?:\w+ )?piratas?|"
+                  r"piratead\w+|pirataria|torrents?)\b")
+OFICIAIS = {
+    "videos": "De graça tem Pluto TV, NetMovies, Plex, Libreflix e TV Brasil Play. Fora das famosas: Looke, Oldflix e MUBI. "
+              "E as famosas: Netflix, Prime Video, Disney Plus, HBO Max e Globoplay.",
+    "animes": "De graça tem a Pluto TV e os canais oficiais do YouTube. Fora das famosas, tem a Crunchyroll, que é a mais completa, "
+              "e a Oldflix, pros clássicos. Se tu falar o nome do anime, eu procuro onde ele tá.",
+    "mangas": "De graça tem o Manga Plus, que é oficial da Shueisha e tem título em português, o Webtoon e o Tapas. "
+              "Pra comprar: Kindle, Viz e as lojas da Panini e da JBC.",
+    "jogos": "Pra comprar tem Steam, Epic, GOG e Nuuvem. De graça: itch.io, os gratuitos da Steam e os jogos da semana da Epic.",
+}
+GENEROS = {"terror", "acao", "comedia", "romance", "aventura", "corrida", "futebol", "luta", "tiro", "suspense", "drama",
+           "ficcao", "ficcao cientifica", "fantasia", "guerra", "crianca", "pc", "computador", "celular", "geral"}
+
+
+def enviar_json(url, corpo=None):
+    req = urllib.request.Request(url, json.dumps(corpo).encode() if corpo else None,
+                                 {"Content-Type": "application/json", "Accept": "application/json", "User-Agent": "Mozilla/5.0"})
+    with urllib.request.urlopen(req, timeout=8) as r:
+        return json.loads(r.read().decode("utf-8"))
+
+
+def parecido(busca, *titulos):
+    """0 a 1: quanto o nome ouvido combina com algum dos titulos."""
+    b, melhor = normalize(busca), 0.0
+    for t in filter(None, titulos):
+        t = normalize(t)
+        nota = SequenceMatcher(None, b, t).ratio()
+        # cada palavra do pedido precisa ter um par ("Piratas do Caribe" nao e "Flor do Caribe")
+        if any(max((SequenceMatcher(None, w, x).ratio() for x in t.split()), default=0) < 0.6 for w in b.split() if len(w) > 3):
+            nota *= 0.6
+        if b and re.search(r"\b" + re.escape(b) + r"\b", t):
+            nota = max(nota, 0.75 + 0.2 * len(b) / len(t))
+        melhor = max(melhor, 1.0 if b == t else nota)
+    return melhor
+
+
+FAMOSAS = {"Netflix", "Disney Plus", "Prime Video", "HBO Max", "Globoplay", "Paramount Plus", "Apple TV"}
+RE_FORA_FAMOSAS = (r"\s*\b(?:(?:que )?(?:nao (?:seja\w*|for\w*|esteja\w*)|sem ser)|fora|alem)\b.*"
+                   r"\b(?:netflix|disney|crunchyroll|prime|hbo|globoplay|pag[ao]s?|plataformas?|famos\w+|streamings?)\b.*$")
+
+
+def anime_no_youtube(*titulos):
+    """O AniList registra canal oficial no YouTube para este anime?"""
+    for titulo in dict.fromkeys(filter(None, titulos)):
+        try:
+            m = enviar_json("https://graphql.anilist.co", {
+                "query": "query($s:String){Media(search:$s,type:ANIME){title{romaji english} synonyms externalLinks{site type}}}",
+                "variables": {"s": titulo}})["data"]["Media"]
+        except (OSError, ValueError, KeyError, TypeError):
+            continue  # 404 = nao conhece esse nome
+        if parecido(titulo, m["title"]["romaji"], m["title"]["english"], *m["synonyms"]) >= 0.75:
+            return any(x["site"] == "YouTube" and x["type"] == "STREAMING" for x in m["externalLinks"])
+    return False
+
+
+def onde_videos(titulo, so_alternativos=False, anime=False, serie=False):
+    consulta = ('query($t:String!){popularTitles(country:BR,first:20,filter:{searchQuery:$t}){edges{node{objectType '
+                'content(country:BR,language:"pt-BR"){title originalTitle originalReleaseYear} '
+                'offers(country:BR,platform:WEB){monetizationType package{clearName}}}}}}')
+    d = enviar_json("https://apis.justwatch.com/graphql", {"query": consulta, "variables": {"t": titulo}})
+    achados = [(parecido(titulo, e["node"]["content"]["title"], e["node"]["content"].get("originalTitle")), e["node"])
+               for e in d["data"]["popularTitles"]["edges"]]
+    if serie:  # disse "anime" ou "serie": o seriado vem antes do filme de mesmo nome
+        achados = [x for x in achados if x[1]["objectType"] == "SHOW" and x[0] >= 0.6] or achados
+    if not achados:
+        return None
+    nota, no = max(achados, key=lambda x: x[0])
+    if nota < 0.6:
+        return None
+    # numa franquia, vale a ordem do catalogo (mais popular primeiro) entre os que combinam e estao disponiveis
+    no = next((x for pontos, x in achados if pontos >= min(nota, 0.75) and x["offers"]), no)
+    c = no["content"]
+    nome = titulo if parecido(titulo, c["title"]) < 0.6 else c["title"]  # "Breaking Bad", nao "Ruptura Total"
+    grupos = {"gratis": [], "assinatura": [], "loja": []}
+    for o in no["offers"]:
+        servico = re.sub(r"\s+(?:(?:Standard |Basic )?with Ads|Amazon Channel|Apple TV Channel)\s*$", "", o["package"]["clearName"])
+        servico = {"Amazon Prime Video": "Prime Video", "Amazon Video": "Prime Video"}.get(servico, servico)
+        if servico != o["package"]["clearName"] and "Channel" in o["package"]["clearName"]:
+            servico += " pelo Prime Video" if "Amazon" in o["package"]["clearName"] else " pela Apple TV"
+        pago_com_anuncio = "with Ads" in o["package"]["clearName"]
+        tipo = o["monetizationType"]
+        g = "gratis" if tipo in {"ADS", "FREE"} and not pago_com_anuncio else "loja" if tipo in {"BUY", "RENT"} else "assinatura"
+        if servico not in grupos[g]:
+            grupos[g].append(servico)
+    if anime and anime_no_youtube(titulo, c.get("originalTitle")):
+        grupos["gratis"].append("YouTube, em canal oficial, mas pode ter bloqueio de região")
+    diretos = [x for x in grupos["assinatura"] if " pel" not in x] or grupos["assinatura"]
+    outros, famosas = [x for x in diretos if x not in FAMOSAS][:4], [x for x in diretos if x in FAMOSAS][:4]
+    ano = f", de {c['originalReleaseYear']}" if c.get("originalReleaseYear") else ""
+    if not any(grupos.values()):
+        return f"Achei {nome}{ano}, mas não tá em nenhum serviço oficial do Brasil agora."
+    partes = []
+    if grupos["gratis"]:
+        partes.append("De graça: " + juntar(grupos["gratis"][:4]) + ".")
+    if outros:
+        partes.append("Fora das mais famosas: " + juntar(outros) + ".")
+    if famosas and not (so_alternativos and partes):
+        partes.append(("Fora das famosas não achei, só em " if so_alternativos else "Nas famosas: ") + juntar(famosas) + ".")
+    if grupos["loja"] and not (grupos["gratis"] or diretos):
+        partes.append("Só pra alugar ou comprar: " + juntar(grupos["loja"][:4]) + ".")
+    return f"Achei {nome}{ano}. " + " ".join(partes)
+
+
+def onde_mangas(titulo):
+    consulta = ("query($s:String){Page(perPage:5){media(search:$s,type:MANGA,format_not:NOVEL,sort:SEARCH_MATCH){"
+                "title{romaji english} synonyms popularity externalLinks{site type language}}}}")
+    d = enviar_json("https://graphql.anilist.co", {"query": consulta, "variables": {"s": titulo}})
+    achados = [(parecido(titulo, m["title"]["romaji"], m["title"]["english"], *m["synonyms"]), m["popularity"], i, m)
+               for i, m in enumerate(d["data"]["Page"]["media"])]
+    if not achados:
+        return None
+    nota, _, _, m = max(achados)
+    if nota < 0.6:
+        return None
+    nome = m["title"]["english"] or m["title"]["romaji"]
+    links = [(x["site"], x["language"]) for x in m["externalLinks"] if x["type"] == "STREAMING"]
+    pt = list(dict.fromkeys(s for s, lingua in links if lingua and lingua.startswith("Portuguese")))
+    ingles = [s for s in dict.fromkeys(s for s, lingua in links if lingua == "English") if s not in pt]
+    if not pt and not ingles:
+        return (f"Achei {nome}, mas não vi site oficial pra ler em português nem em inglês. "
+                "O jeito é o volume físico ou digital: olha na Panini, na JBC ou no Kindle.")
+    partes = []
+    if pt:
+        partes.append("Em português: " + juntar(pt[:4]) + ".")
+    if ingles:
+        partes.append("Em inglês: " + juntar(ingles[:4]) + ".")
+    return f"Achei {nome}. " + " ".join(partes)
+
+
+def reais(centavos):
+    r, c = divmod(centavos, 100)
+    return f"{r} reais" + (f" e {c} centavos" if c else "")
+
+
+def gratis_da_epic():
+    d = enviar_json("https://store-site-backend-static.ak.epicgames.com/freeGamesPromotions?locale=pt-BR&country=BR")
+    agora, nomes = datetime.datetime.now(datetime.timezone.utc), []
+    for e in d["data"]["Catalog"]["searchStore"]["elements"]:
+        for grupo in (e.get("promotions") or {}).get("promotionalOffers") or []:
+            for o in grupo["promotionalOffers"]:
+                inicio, fim = (datetime.datetime.fromisoformat(o[k].replace("Z", "+00:00")) for k in ("startDate", "endDate"))
+                if o["discountSetting"]["discountPercentage"] == 0 and inicio <= agora < fim and e["title"] not in nomes:
+                    nomes.append(e["title"])
+    return nomes
+
+
+def onde_jogos(titulo):
+    d = enviar_json("https://store.steampowered.com/api/storesearch/?l=brazilian&cc=BR&term=" + urllib.parse.quote(titulo))
+    achados = [(parecido(titulo, j["name"]), -i, j) for i, j in enumerate(d["items"])]
+    melhor = max(achados)[2] if achados and max(achados)[0] >= 0.6 else None
+    try:
+        na_epic = [j for j in gratis_da_epic() if parecido(titulo, j) >= 0.8]
+    except (OSError, ValueError, KeyError, TypeError):
+        na_epic = []
+    partes = [f"{na_epic[0]} tá de graça na Epic agora, corre lá!"] if na_epic else []
+    if melhor:
+        preco = melhor.get("price")
+        if not preco:
+            partes.append(f"{melhor['name']} tá na Steam, sem preço listado: pode ser gratuito ou ainda não ter saído.")
+        else:
+            desconto = preco["initial"] > preco["final"]
+            partes.append(f"{melhor['name']} tá na Steam por {reais(preco['final'])}"
+                          + (f", em promoção: o normal é {reais(preco['initial'])}." if desconto else "."))
+            partes.append("Vale comparar na Nuuvem, na Epic e na GOG.")
+    return " ".join(partes) or None
+
+
+def pedido_de_onde(text):
+    """(tipo, titulo, pediu_pirata) ou None. Titulo '' = quer sugestoes de sites."""
+    n = re.sub(r"\b(?:sites?|lugar\w*) alternativ\w+\b", "sites", re.sub(RE_FORA_FAMOSAS, "", normalize(text)))
+    if re.search(r"\b(?:google|chrome|opera|navegador|youtube|spotify|edge|firefox)\b", re.sub(
+            r"\b(?:sem|nao) (?:abr\w+|usar) (?:\w+ )?navegador\b", "", n)):
+        return None
+    pirata = bool(re.search(RE_PEDE_PIRATA, n))
+    n = re.sub(RE_PEDE_PIRATA, " site ", n)
+    n = re.sub(r"\s*\b(?:sem|nao) (?:(?:precisa|quero que|e pra|e para) )?(?:abr\w+|usar)\b.*$", "", n)
+    n = re.sub(r"\s+e (?:depois )?(?:me |mi )?(?:fal\w+|diz|dig\w+|cont\w+|pass\w+)\b.*$", "", n)
+    n = re.sub(r"\s+", " ", n).strip()
+    tem_tipo = next((t for t, r in RE_TIPO.items() if re.search(r, n)), None)
+    onde = re.search(r"\b(?:onde|aonde|em que site|em qual site|qual site|quais sites|(?:qual|que|quais) (?:streamings?|plataformas?))\b.{0,30}?\b(?:assistir|assisto|ver|vejo|ler|leio|jogar|jogo|baixar|"
+                     r"achar|acho|encontrar|encontro|tem|passa)\b", n)
+    site = re.search(r"\b(?:sites?|streamings?|plataformas?|lugar\w*)\b", n)
+    verbo = re.match(r"^(?:(?:ei|kamen|por favor|voce|pode|consegue|quero que|preciso que|me)\s+)*"
+                     r"(?:pesquis\w+|procur\w+|busc\w+|busque|ach[ae]|indic\w+|recomend\w+)\b", n)
+    if not (onde or (site and (tem_tipo or re.search(r"\b(?:ver|ler|baixar)\b", n))) or (verbo and tem_tipo)):
+        return None
+    tipo = tem_tipo
+    if tipo is None:
+        if re.search(r"\b(?:ler|leio)\b", n):
+            tipo = "mangas"
+        elif re.search(r"\b(?:ver|vejo|passa|streamings?)\b", n):
+            tipo = "videos"
+        else:
+            return None  # "onde acho um restaurante", "onde tem farmacia"
+    anime = bool(re.search(r"\banimes?\b", n))
+    # o que sobra depois de tirar as palavras do pedido e o titulo
+    t = re.sub(r"^.*\b(?:assistir|assisto|ver|vejo|ler|leio|jogar|baixar|achar|encontrar|encontro|passa)\b", "", n)
+    if t == n:
+        t = re.sub(r"^.*\b(?:pesquis\w+|procur\w+|busc\w+|busque|ach[aeo]|indic\w+|recomend\w+|tem|onde|sites?|streamings?|plataformas?)\b", "", n)
+    sobra = (r"^\s*(?:o|a|os|as|um|uma|uns|umas|de|do|da|dos|das|pra|para|em|no|na|me|eu|que|e|tipo|algum\w*|bons?|boas?|melhor\w*|"
+             r"variad\w+|outr[oa]s?|animes?|series?|filmes?|desenhos?|doramas?|novelas?|documentarios?|mangas?|manhwas?|manhuas?|"
+             r"webtoons?|quadrinhos?|gibis?|hqs?|jogos?|games?|sites?|chamad\w+|ate|mesmo|mim|coisas?)\b\s*")
+    fim = (r"\s*\b(?:de graca|gratis|gratuit\w+|online|dublad\w+|legendad\w+|em portugues|no brasil|hoje|agora|por favor|pra mim|"
+           r"para mim|completos?|variad\w+|na internet|e|ou|sites?|no pc)\s*$")
+    antes = None
+    while antes != t:
+        antes = t
+        t = re.sub(fim, "", re.sub(sobra, "", t, count=1), count=1).strip()
+    palavras = set(t.split())
+    if t in GENEROS or palavras <= {"animes", "anime", "series", "serie", "filmes", "filme", "jogos", "jogo", "mangas", "manga", "e", "ou", "de"}:
+        t = ""
+    if not t and not (tem_tipo or site):
+        return None
+    return ("animes" if tipo == "videos" and anime and not t else tipo), t, pirata
+
+
+def comando_onde(text):
+    pedido = pedido_de_onde(text)
+    if not pedido:
+        return None
+    tipo, titulo, pirata = pedido
+    status(f"procurando onde: {tipo} / {titulo or 'sugestões'} (sem abrir navegador)")
+    aviso = "Site pirata eu não indico, mas se liga no oficial. " if pirata else ""
+    try:
+        if titulo:
+            if tipo == "videos":
+                n = normalize(text)
+                r = onde_videos(titulo, bool(re.search(RE_FORA_FAMOSAS + r"|\balternativ", n)), bool(re.search(r"\banimes?\b", n)),
+                                bool(re.search(r"\b(?:animes?|series?|desenhos?|novelas?|doramas?)\b", n)) and "filme" not in n)
+            else:
+                r = {"jogos": onde_jogos, "mangas": onde_mangas}[tipo](titulo)
+            if r is None:
+                r = f"Não achei {titulo} nos catálogos oficiais. Fala o nome de novo, ou tenta o nome original."
+        else:
+            n = normalize(text)
+            tipos = [t for t, regex in RE_TIPO.items() if re.search(regex, n)] or [tipo]
+            rotulos = {"videos": "Filmes, séries e animes. ", "mangas": "Mangás. ", "jogos": "Jogos. "}
+            r = " ".join((rotulos[t] if len(tipos) > 1 else "") + OFICIAIS["animes" if tipo == "animes" and t == "videos" else t]
+                         for t in ("videos", "mangas", "jogos") if t in tipos or t == tipo)
+            if "jogos" in tipos:
+                try:
+                    epic = [j for j in gratis_da_epic() if "mystery" not in j.lower()]
+                    if epic:
+                        r += " Na Epic, agora tá de graça: " + juntar(epic[:3]) + "."
+                except (OSError, ValueError, KeyError, TypeError) as e:
+                    print("Aviso: Epic não respondeu:", e)
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        print("Erro ao procurar onde assistir:", e)
+        return "Não consegui consultar os catálogos agora. Tenta de novo daqui a pouquinho."
+    r = aviso + r
+    lembrar_no_papo(text, r)
+    return r
+
+
+def pesquisa_falada(text):
+    """'pesquisa X e me fala' / 'pesquisa X sem abrir o navegador': responde por voz, sem abrir nada."""
+    m = re.search(r"\b(?:pesquis\w+|procur\w+|busc\w+|busque)\s+(?:sobre |por |o que e )?(.+?)[,.]?\s+(?:"
+                  r"e (?:depois )?(?:me |mi )?(?:fala|fale|diz|diga|conta|conte|resume|explica)\b.*|"
+                  r"(?:sem|n[aã]o) (?:abr\w+|usar) .*navegador.*)$", text.strip(" .?!"), re.I)
+    return conversar("me fala sobre " + m.group(1).strip(" ,.")) if m else None
 
 
 def warmup_ollama():
@@ -3504,7 +3973,7 @@ def interaction(stt, comando=None, usar_fila=False):
     print("Assistente:", reply)
     global ultima_resposta
     ultima_resposta = reply
-    speak(reply)
+    speak(gingar(reply))
     drain_queue()
 
 
@@ -3710,8 +4179,8 @@ def main():
                         sair_conversa()
                     ultima = time.time()
                     status("sessão ATIVA (atalho)." if ativo else "sessão encerrada (atalho).")
-                    if not tocar_som("henshin" if ativo else "castoff"):
-                        speak("Estou ouvindo." if ativo else "Em espera.")
+                    if not (som_e_saudacao() if ativo else tocar_som("castoff")):
+                        speak("Tô ouvindo." if ativo else "Em espera.")
                     drain_queue()
                     preroll.clear()
                     continue
@@ -3761,7 +4230,7 @@ def main():
                     comando = tirar_palavra_ativacao(texto)  # "Henshin" no meio nao corta mais a frase
                     if not comando.strip() and comando != texto:  # so "Henshin": avisa que ja esta ouvindo
                         status("Henshin com a sessão já ativa: avisando que está ouvindo.")
-                        speak("Tô aqui! Pode falar.")
+                        speak(f"Tô aqui{vocativo()}! Manda a letra.")
                         drain_queue()
                         ultima = time.time()
                         preroll.clear()
@@ -3787,7 +4256,7 @@ def main():
                 ativo = True
                 ultima = time.time()
                 status("sessão ATIVA. Fale os comandos; diga Castoff para encerrar.")
-                som = tocar_som("henshin")
+                som = som_e_saudacao(falar=not resto)  # ja veio um pedido junto: responde direto
                 if not som:
                     winsound.Beep(880, 120)
                 if resto:
