@@ -3633,8 +3633,8 @@ OFICIAIS = {
               "E as famosas: Netflix, Prime Video, Disney Plus, HBO Max e Globoplay.",
     "animes": "De graça tem a Pluto TV e os canais oficiais do YouTube. Fora das famosas, tem a Crunchyroll, que é a mais completa, "
               "e a Oldflix, pros clássicos. Se tu falar o nome do anime, eu procuro onde ele tá.",
-    "mangas": "De graça tem o Manga Plus, que é oficial da Shueisha e tem título em português, o Webtoon e o Tapas. "
-              "Pra comprar: Kindle, Viz e as lojas da Panini e da JBC.",
+    "mangas": "Com título em português tem Manga Plus, que é oficial e de graça, Comikey e Baozinho. "
+              "Em inglês: K Manga, Webtoon, Tapas e Viz. Se tu falar o nome do mangá, eu vejo onde dá pra ler.",
     "jogos": "Pra comprar tem Steam, Epic, GOG e Nuuvem. De graça: itch.io, os gratuitos da Steam e os jogos da semana da Epic.",
 }
 GENEROS = {"terror", "acao", "comedia", "romance", "aventura", "corrida", "futebol", "luta", "tiro", "suspense", "drama",
@@ -3761,7 +3761,7 @@ def onde_mangas(titulo):
     ingles = [s for s in dict.fromkeys(s for s, lingua in links if lingua == "English") if s not in pt]
     if not pt and not ingles:
         return (f"Achei {nome}, mas não vi site oficial pra ler em português nem em inglês. "
-                "O jeito é o volume físico ou digital: olha na Panini, na JBC ou no Kindle.")
+                "O jeito é comprar o volume: me pergunta quanto custa que eu comparo as lojas.")
     partes = []
     if pt:
         partes.append("Em português: " + juntar(pt[:4]) + ".")
@@ -3896,68 +3896,139 @@ def comando_onde(text):
     return r
 
 
-def precos_da_panini(caminho):
-    """[(nome, preco, preco antigo)] de uma pagina publica da Panini. So paginas que o robots.txt deles libera."""
-    import html
-    req = urllib.request.Request("https://panini.com.br/" + caminho, headers={"User-Agent": "Mozilla/5.0"})
+def ler_pagina(url):
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
     with urllib.request.urlopen(req, timeout=20) as r:
-        pagina = r.read().decode("utf-8", "ignore")
-    achados = []
-    for item in re.split(r'<li[^>]*class="[^"]*product-item\b', pagina)[1:]:
-        nome = re.search(r'class="product-item-link"[^>]*>\s*([^<]+?)\s*</a>', item)
-        precos = {tipo: float(v) for v, tipo in re.findall(r'data-price-amount="([\d.]+)"\s*data-price-type="(\w+)"', item)}
-        if nome and "finalPrice" in precos:
-            achados.append((html.unescape(nome.group(1)), precos["finalPrice"], precos.get("oldPrice", precos["finalPrice"])))
-    return achados
+        return r.read().decode("utf-8", "ignore")
+
+
+# Cada loja devolve [(nome, preco, preco antigo)], so edicao em portugues e em estoque. titulo '' = promocoes.
+# So paginas que o robots.txt da loja libera (Amazon, Mercado Livre e Magalu bloqueiam programas).
+def loja_panini(titulo):
+    import html
+
+    def pagina(caminho):
+        achados = []
+        for item in re.split(r'<li[^>]*class="[^"]*product-item\b', ler_pagina("https://panini.com.br/" + caminho))[1:]:
+            nome = re.search(r'class="product-item-link"[^>]*>\s*([^<]+?)\s*</a>', item)
+            precos = {tipo: float(v) for v, tipo in re.findall(r'data-price-amount="([\d.]+)"\s*data-price-type="(\w+)"', item)}
+            if nome and "finalPrice" in precos:
+                achados.append((html.unescape(nome.group(1)), precos["finalPrice"], precos.get("oldPrice", precos["finalPrice"])))
+        return achados
+    itens = pagina("desconto-manga")
+    if titulo:
+        try:
+            itens += pagina("planet-manga/" + titulo.replace(" ", "-"))
+        except urllib.error.HTTPError:  # titulo sem pagina propria: destaques e lancamentos
+            itens += pagina("planet-manga")
+    return itens
+
+
+def loja_vtex(site, serve):
+    def buscar(titulo):
+        busca = urllib.parse.quote(titulo) + "?" if titulo else "?ft=manga&O=OrderByBestDiscountDESC&"
+        itens = []
+        for x in json.loads(ler_pagina(f"https://{site}/api/catalog_system/pub/products/search/{busca}_from=0&_to=49")):
+            oferta = x["items"][0]["sellers"][0]["commertialOffer"]
+            if oferta["AvailableQuantity"] > 0 and oferta["Price"] > 0 and serve(x):
+                itens.append((x["productName"], oferta["Price"], max(oferta["ListPrice"], oferta["Price"])))
+        return itens
+    return buscar
+
+
+def loja_newpop(titulo):
+    import html
+    itens = []
+    for item in re.split(r'class="listagem-item', ler_pagina("https://www.lojanewpop.com.br/mangas"))[1:]:
+        nome = re.search(r'class="nome-produto[^"]*">\s*([^<]+?)\s*</a>', item)
+        preco = re.search(r'data-sell-price="([\d.]+)"', item)
+        antigo = re.search(r'<s class="preco-venda[^"]*">\s*R\$\s*([\d.,]+)', item)
+        if nome and preco and float(preco.group(1)) > 0:
+            valor = float(preco.group(1))
+            itens.append((html.unescape(nome.group(1)), valor,
+                          float(antigo.group(1).replace(".", "").replace(",", ".")) if antigo else valor))
+    return itens
+
+
+LOJAS_MANGA = {
+    "Panini": loja_panini,
+    "Livrarias Curitiba": loja_vtex("www.livrariascuritiba.com.br", lambda x: "Quadrinhos" in x["categories"][0]),
+    "Martins Fontes": loja_vtex("www.martinsfontespaulista.com.br", lambda x: x.get("Idioma") == ["Português"] and re.search(
+        r"panini|jbc|newpop|new pop|devir|pipoca|conrad|mpeg|veneta", normalize(x["brand"]))),
+    "NewPOP": loja_newpop,
+}
 
 
 def comando_promocao(text):
-    """'Tem promocao de manga?', 'manga do Berserk ta em promocao?'. So fala; nao abre nem compra nada."""
+    """'Tem promocao de manga?', 'quanto custa o manga One Piece volume 1?'. Compara lojas; nao abre nem compra nada."""
     n = normalize(text)
-    if not (re.search(r"\b(?:promoc\w+|descontos?|ofertas?|barat\w+|comprar|precos?|quanto (?:custa|ta|esta))\b", n) and re.search(RE_TIPO["mangas"], n)):
+    if not (re.search(r"\b(?:promoc\w+|descontos?|ofertas?|barat\w+|comprar|precos?|quanto (?:custa|ta|esta))\b", n)
+            and re.search(RE_TIPO["mangas"], n)):
         return None
-    titulo = re.sub(r"\b(?:promoc\w+|descontos?|ofertas?|mais|barat\w+|comprar|precos?|quanto|custa|ta|esta|tem|tao|estao|ver|veja|olha\w*|"
+    titulo = re.sub(r"\b(?:promoc\w+|descontos?|ofertas?|mais|menor|barat\w+|comprar|precos?|quanto|custa|ta|esta|tem|tao|estao|ver|veja|olha\w*|"
                     r"procur\w+|pesquis\w+|busc\w+|busque|ach\w+|onde|aonde|eu|posso|quero|queria|consigo|me|fal\w+|diz|quais|qual|que|alguma?s?|uns|umas|"
-                    r"sites?|lojas?|mangas?|volumes?|hoje|agora|ai|kamen|boas?|bons?|por favor|pra mim|para mim|de|do|da|dos|das|em|no|na|"
+                    r"sites?|lojas?|mangas?|vol|volumes?|numero|hoje|agora|ai|kamen|boas?|bons?|por favor|pra mim|para mim|de|do|da|dos|das|em|no|na|"
                     r"pra|para|com|e|o|a|os|as|um|uma)\b", " ", n)
     titulo = re.sub(r"\s+", " ", titulo).strip()
-    status(f"vendo preços de mangá: {titulo or 'promoções'} (sem abrir navegador)")
-    itens = []
-    try:
-        itens = precos_da_panini("planet-manga/" + titulo.replace(" ", "-")) if titulo else []
-    except (OSError, ValueError):
-        pass  # sem pagina propria: procura na lista de descontos
-    try:
-        if titulo and not itens:
-            itens = precos_da_panini("planet-manga")  # destaques e lancamentos
-        itens += precos_da_panini("desconto-manga")
-    except (OSError, ValueError) as e:
-        print("Erro ao ver promoções:", e)
-        if not itens:
-            return "Não consegui ver os preços da Panini agora. Tenta de novo daqui a pouquinho."
-    if titulo:
-        itens = [x for x in itens if all(w in normalize(x[0]) for w in titulo.split())]
-    obras = {}  # "Naruto Gold Vol. 26" e "Vol. 6" viram uma obra so
-    for nome, preco, antigo in dict.fromkeys(itens):
-        m = re.match(r"(.+?)(?:\s*-)?\s*(?:vol(?:ume)?\.?\s*)?(\d+)$", nome, re.I)
-        obras.setdefault((m.group(1) if m else nome, preco, antigo), []).append(int(m.group(2)) if m else None)
+    volume = re.search(r"\b(?:vol|volume|numero)\s*(\d+)\b", n)
+    if volume:
+        titulo = re.sub(r"\s*\b0*" + volume.group(1) + r"$", "", titulo)
+    status(f"comparando preços de mangá: {titulo or 'promoções'} (sem abrir navegador)")
+
+    def numero(nome):
+        m = re.search(r"(?:vol(?:ume)?\.?\s*|-\s*|\s)0*(\d{1,3})\b(?!.*\d)", nome, re.I)
+        return int(m.group(1)) if m else None
+
+    def combina(nome):
+        junto = normalize(nome).replace(" ", "")  # "Cardcaptor" tambem vale para "card captors"
+        return all(w.rstrip("s") in junto for w in titulo.split()) and not re.search(
+            r"\b(?:box|kit|figure|assinatura|novel)\b", normalize(nome)) and (not volume or numero(nome) == int(volume.group(1)))
+
+    achados, falhas = {}, 0
+    with ThreadPoolExecutor(len(LOJAS_MANGA)) as ex:
+        buscas = {loja: ex.submit(busca, titulo) for loja, busca in LOJAS_MANGA.items()}
+        for loja, futuro in buscas.items():
+            try:
+                achados[loja] = [x for x in dict.fromkeys(futuro.result()) if combina(x[0])]
+            except (OSError, ValueError, KeyError, IndexError, TypeError) as e:
+                falhas += 1
+                print(f"Aviso: {loja} não respondeu:", e)
+    if falhas == len(LOJAS_MANGA):
+        return "Não consegui ver os preços das lojas agora. Tenta de novo daqui a pouquinho."
 
     def dinheiro(v):
         return reais(round(v * 100))
-    ofertas = [(k, v) for k, v in obras.items() if k[1] < k[2]]
-    if ofertas:
-        frases = []
-        for (obra, preco, antigo), vols in ofertas[:3]:
-            vols = [str(v) for v in sorted(v for v in vols if v is not None)]
-            extra = (", volume " if len(vols) == 1 else ", volumes ") + juntar(vols[:5]) if vols else ""
-            frases.append(f"{obra}{extra}, de {dinheiro(antigo)} por {dinheiro(preco)}")
-        r = "Promoção na Panini: " + "; ".join(frases) + "."
-    elif obras:
-        menor = min(obras, key=lambda k: k[1])
-        r = f"{menor[0]} não achei em promoção na Panini. O mais barato da página tá {dinheiro(menor[1])}."
+
+    def titulo_falado(nome):
+        return nome.title() if nome.isupper() else nome
+
+    def desconto(x):
+        return round(100 * (1 - x[1] / x[2]))
+    if titulo:
+        lojas = sorted(((min(itens, key=lambda x: x[1]), loja) for loja, itens in achados.items() if itens), key=lambda x: x[0][1])
+        if not lojas:
+            r = (f"Não achei {titulo}" + (f" volume {volume.group(1)}" if volume else "")
+                 + " em português nas lojas que eu consulto. Dá uma olhada na Amazon, que eu não consigo checar.")
+        else:
+            item, loja = lojas[0]
+            r = f"O mais barato é na {loja}: {titulo_falado(item[0])} por {dinheiro(item[1])}"
+            r += f", com {desconto(item)} por cento de desconto." if desconto(item) >= 5 else "."
+            if len(lojas) > 1:
+                r += " " + " ".join((f"Na {outra}, {titulo_falado(x[0])} por {dinheiro(x[1])}." if volume  # pode ser outra edicao
+                                     else f"Na {outra}, a partir de {dinheiro(x[1])}.") for x, outra in lojas[1:])
     else:
-        r = (f"Não achei {titulo} na página de mangás da Panini." if titulo else "Não vi promoção de mangá na Panini agora.")
-    r += " Vale comparar com Amazon, JBC e NewPOP." if not ofertas else ""
+        frases = []
+        for loja, itens in achados.items():
+            melhores, obras = [], set()
+            for x in sorted(itens, key=desconto, reverse=True):
+                obra = re.sub(r"[\W\d]+$|\bvol\w*\b.*$", "", x[0], flags=re.I)
+                if desconto(x) >= 10 and obra not in obras:
+                    obras.add(obra)
+                    melhores.append(x)
+            if melhores:
+                frases.append((desconto(melhores[0]), f"Na {loja}: " + "; ".join(
+                    f"{titulo_falado(x[0])} por {dinheiro(x[1])}, {desconto(x)} por cento de desconto" for x in melhores[:2]) + "."))
+        r = " ".join(f for _, f in sorted(frases, reverse=True)[:3]) or "Não vi promoção boa de mangá agora."
     lembrar_no_papo(text, r)
     return r
 
