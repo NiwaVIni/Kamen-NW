@@ -2143,6 +2143,7 @@ def local_command(text):
             return "Tudo bem."
     pendente.clear()
 
+
     if "que horas" in n:
         agora = datetime.datetime.now()
         return f"São {agora.hour} horas e {agora.minute} minutos."
@@ -3426,7 +3427,7 @@ def tratar_conversa(text):
     r = comando_memoria(text.strip(), n)
     if r is not None:
         return r
-    for funcao in (lambda: comando_temporada(text), lambda: comando_promocao(text), lambda: comando_onde(text), lambda: comando_secretaria(normalize(limpar_pedido(text)))):
+    for funcao in (lambda: comando_sinopse(text), lambda: comando_temporada(text), lambda: comando_promocao(text), lambda: comando_onde(text), lambda: comando_secretaria(normalize(limpar_pedido(text)))):
         r = funcao()
         if r is not None:
             return r
@@ -3873,6 +3874,8 @@ def comando_onde(text):
                                 bool(re.search(r"\b(?:animes?|legenda\w*|dubla\w*|portugues)\b", n)))
             else:
                 r = {"jogos": onde_jogos, "mangas": onde_mangas}[tipo](titulo)
+            if r is not None and tipo != "jogos":
+                ultimos_titulos[:] = [(titulo, titulo)]
             if r is None:
                 r = f"Não achei {titulo} nos catálogos oficiais. Fala o nome de novo, ou tenta o nome original."
         else:
@@ -3917,6 +3920,15 @@ def servicos_do_anime(m):
     return list(dict.fromkeys(nomes[x["site"]] for x in m["externalLinks"] if x["type"] == "STREAMING" and x["site"] in nomes))
 
 
+def nome_curto(nome):
+    """Titulo de light novel chega a 30 palavras: fala so o comeco."""
+    nome = nome.strip(" .")
+    if len(nome) <= 60:
+        return nome
+    m = re.match(r"(.{12,60}?)\s*[:,.!?](?:\s|$)", nome)
+    return m.group(1) if m else " ".join(nome.split()[:8])
+
+
 def comando_temporada(text):
     """'Quais os lancamentos de anime da temporada?', 'animes da proxima temporada', 'que anime sai hoje?'."""
     n = normalize(text)
@@ -3930,19 +3942,25 @@ def comando_temporada(text):
     hoje = datetime.date.today()
     status("vendo os lançamentos de anime (AniList, sem abrir navegador)")
 
-    def nome(m):
-        return m["title"]["english"] or m["title"]["romaji"]
+    citados = []
 
     def onde(m):
+        """Nome em ingles, nome em japones e onde assistir."""
+        ingles, japones = m["title"]["english"], m["title"]["romaji"]
+        citados.append((ingles or japones, japones))
+        nome = nome_curto(ingles or japones)
+        if ingles and parecido(ingles, japones) < 0.85:
+            nome += f", em japonês {nome_curto(japones)}"
         s = servicos_do_anime(m)
-        return f"{nome(m)}, {'na ' if s[0] in ('Crunchyroll', 'Netflix') else 'no '}{juntar(s[:2])}" if s else nome(m)
+        return nome + (f", {'na' if s[0] in ('Crunchyroll', 'Netflix') else 'no'} {juntar(s[:2])}" if s
+                       else ", sem serviço oficial na lista")
     try:
         if dia:
             alvo = hoje + datetime.timedelta(days="amanha" in n)
             inicio = int(datetime.datetime.combine(alvo, datetime.time()).timestamp())
             d = animes_anilist("airingSchedules(airingAt_greater:$a,airingAt_lesser:$b){episode media{" + CAMPOS_ANIME + "}}",
                                {"a": inicio - 1, "b": inicio + 86400})["airingSchedules"]
-            d = sorted((x for x in d if not x["media"]["isAdult"]), key=lambda x: -x["media"]["popularity"])[:5]
+            d = sorted((x for x in d if not x["media"]["isAdult"]), key=lambda x: -x["media"]["popularity"])[:4]
             quando = "Amanhã" if "amanha" in n else "Hoje"
             r = (f"{quando} sai: " + "; ".join(f"{onde(x['media'])}, episódio {x['episode']}" for x in d) + "."
                  if d else f"{quando} não vi episódio novo na lista.")
@@ -3956,8 +3974,8 @@ def comando_temporada(text):
             d = animes_anilist("media(type:ANIME,season:$t,seasonYear:$ano,sort:ORDEM,isAdult:false){" + CAMPOS_ANIME + "}",
                                {"t": TEMPORADAS[i][0], "ano": ano})["media"]
             d = [m for m in d if m["format"] in {"TV", "TV_SHORT", "ONA"}]
-            novos = [m for m in d if not any(e["relationType"] == "PREQUEL" for e in m["relations"]["edges"])][:5]
-            volta = [m for m in d if m not in novos and any(e["relationType"] == "PREQUEL" for e in m["relations"]["edges"])][:4]
+            novos = [m for m in d if not any(e["relationType"] == "PREQUEL" for e in m["relations"]["edges"])][:4]
+            volta = [m for m in d if m not in novos and any(e["relationType"] == "PREQUEL" for e in m["relations"]["edges"])][:3]
             if not novos and not volta:
                 return "Ainda não tem lista dessa temporada."
             r = f"Temporada de {TEMPORADAS[i][1]} de {ano}. "
@@ -3969,6 +3987,101 @@ def comando_temporada(text):
     except (OSError, ValueError, KeyError, TypeError) as e:
         print("Erro ao ver a temporada:", e)
         return "Não consegui ver os lançamentos agora. Tenta de novo daqui a pouquinho."
+    ultimos_titulos[:] = citados
+    lembrar_no_papo(text, r)
+    return r
+
+
+ultimos_titulos = []  # [(nome, nome em japones)] da ultima resposta, para "sinopse do segundo" / "sinopse desse"
+ORDINAIS = {"primeir": 0, "segund": 1, "terceir": 2, "quart": 3, "quint": 4, "sext": 5, "setim": 6, "oitav": 7, "non": 8, "ultim": -1}
+
+
+def encurtar(texto, limite=480):
+    """Corta em fim de frase, para nao virar leitura sem fim."""
+    texto = re.sub(r"\s+", " ", texto).strip()
+    if len(texto) <= limite:
+        return texto
+    corte = max(texto.rfind(x, 0, limite) for x in (". ", "! ", "? "))
+    return texto[:corte + 1] if corte > 100 else texto[:limite].rsplit(" ", 1)[0] + "..."
+
+
+def sinopse_justwatch(nomes):
+    """Ja vem em portugues. None se nao houver."""
+    consulta = ('query($t:String!){popularTitles(country:BR,first:10,filter:{searchQuery:$t}){edges{node{'
+                'content(country:BR,language:"pt-BR"){title originalTitle shortDescription}}}}}')
+    for nome in dict.fromkeys(nomes):
+        d = enviar_json("https://apis.justwatch.com/graphql", {"query": consulta, "variables": {"t": nome}})
+        for e in d["data"]["popularTitles"]["edges"]:
+            c = e["node"]["content"]
+            if c.get("shortDescription") and parecido(nome, c["title"], c.get("originalTitle")) >= 0.75:
+                return c["title"], c["shortDescription"]
+    return None
+
+
+def sinopse_anilist(nomes, tipo):
+    """O AniList so tem em ingles: o modelo local traduz e resume."""
+    import html
+    for nome in dict.fromkeys(nomes):
+        try:
+            m = enviar_json("https://graphql.anilist.co", {
+                "query": "query($s:String,$t:MediaType){Media(search:$s,type:$t){title{romaji english} synonyms description(asHtml:false)}}",
+                "variables": {"s": nome, "t": tipo}})["data"]["Media"]
+        except urllib.error.HTTPError as e:
+            if e.code == 404:  # nao conhece esse nome
+                continue
+            raise
+        if not m["description"] or parecido(nome, m["title"]["romaji"], m["title"]["english"], *m["synonyms"]) < 0.7:
+            continue
+        texto = re.sub(r"~!.*?!~", "", m["description"], flags=re.S)  # spoiler marcado
+        texto = re.sub(r"\(?\bSource:.*|\bNotes?:.*", "", html.unescape(re.sub(r"<[^>]+>|[*_]{1,3}", " ", texto)), flags=re.S | re.I)
+        traduzido = chamar_ollama([
+            {"role": "system", "content": "Traduza a sinopse para português do Brasil, em até quatro frases simples. Mantenha os nomes próprios. "
+             "Não acrescente nada que não esteja no texto, não opine e responda só com a tradução."},
+            {"role": "user", "content": encurtar(texto, 900)}], 300, None, 0, modelo_papo(), esperar_carga(modelo_papo()))
+        if traduzido:
+            return m["title"]["english"] or m["title"]["romaji"], traduzido
+    return None
+
+
+def comando_sinopse(text):
+    """'Sinopse de Frieren', 'do que se trata Overgeared?', 'me da a sinopse do segundo' (da ultima lista)."""
+    n = normalize(text)
+    m = re.search(r"\b(?:sinopses?|(?:do|sobre o|de) que (?:se trata|trata|fala|e))\b\s*(.*)$", n)
+    if not m or ("sinopse" not in n and not re.search(r"\b(?:animes?|filmes?|series?|mangas?|doramas?|desenhos?|novelas?)\b|"
+                                                       r"\b(?:primeir|segund|terceir|quart|quint|sext|setim|oitav|non|ultim)[oa]\b", n)
+                 and not (m.group(1) and any(parecido(re.sub(r"^(?:o|a)\s+", "", m.group(1)), *x) >= 0.75 for x in ultimos_titulos))):
+        return None
+    titulo = re.sub(r"^(?:(?:o|a|os|as|de|do|da|dos|das|desse|dessa|deste|desta|esse|essa|anime|filme|serie|manga|dorama|desenho|novela|chamad\w)\s+)+",
+                    "", m.group(1) + " ")
+    titulo = re.sub(r"(?:\s*\b(?:pra mim|por favor|ai|agora|em portugues))+\s*$", "", titulo).strip()
+    nomes = [titulo]
+    ordinal = re.fullmatch(r"(\w+?)[oa](?: (?:anime|da lista|deles|que voce falou))*", titulo)
+    if ordinal and ordinal.group(1) in ORDINAIS and ultimos_titulos:
+        i = ORDINAIS[ordinal.group(1)]
+        if i >= len(ultimos_titulos):
+            return f"A última lista só tinha {len(ultimos_titulos)}."
+        nomes = list(ultimos_titulos[i])
+    elif titulo in {"", "dele", "dela", "desse", "dessa", "deste", "esse", "essa", "isso", "anime", "filme", "serie", "manga"}:
+        if len(ultimos_titulos) != 1:
+            return "De qual? Fala: sinopse de, e o nome."
+        nomes = list(ultimos_titulos[0])
+    else:
+        perto = max(ultimos_titulos, key=lambda x: parecido(titulo, *x), default=None)
+        if perto and parecido(titulo, *perto) >= 0.7:  # o Whisper erra nome: vale o da lista
+            nomes = list(perto)
+    status(f"procurando a sinopse: {nomes[0]}")
+    try:
+        if re.search(RE_TIPO["mangas"], n):
+            achado = sinopse_anilist(nomes, "MANGA")
+        else:
+            achado = sinopse_justwatch(nomes) or sinopse_anilist(nomes, "ANIME") or sinopse_anilist(nomes, "MANGA")
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        print("Erro na sinopse:", e)
+        return "Não consegui buscar a sinopse agora. Tenta de novo daqui a pouquinho."
+    if not achado:
+        return f"Não achei a sinopse de {nomes[0]}. Tenta o nome em inglês ou em japonês."
+    ultimos_titulos[:] = ultimos_titulos if len(ultimos_titulos) > 1 else [(achado[0], nomes[-1])]
+    r = f"{achado[0]}: {encurtar(achado[1])}"
     lembrar_no_papo(text, r)
     return r
 
