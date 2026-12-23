@@ -101,6 +101,7 @@ Tudo fica no topo de `assistente.py`:
 | `APELIDO` | como ele te chama |
 | `GIRIAS`, `SAUDAR_AO_ATIVAR` | respostas com gírias cariocas e saudação depois do som |
 | `PALAVROES` | `True` deixa ela soltar palavrão carioca como interjeição (nunca contra você); vem `False` |
+| `ZOEIRA_PESADA` | `True` libera mano/mermão e xingamento de brincadeira quando ela não entende (nunca preconceito); vem `False` |
 | `CONVERSA_MODEL` | modelo usado no modo conversa |
 | `WHISPER_MODEL` | `base` (mais rápido) ou `medium` (mais preciso) |
 | `MIC_DEVICE` | número do microfone (veja `testar-microfone.bat`) |

@@ -86,6 +86,7 @@ DEBUG_OUVIR = True                # mostra no console o que foi ouvido (ajuda a 
 APELIDO = ""                       # como ele te chama; "" = nao usa nome
 GIRIAS = True                      # respostas dos comandos com jeito carioca dos anos 90
 PALAVROES = False                  # True = fala palavrao carioca como interjeicao (nunca xinga a pessoa)
+ZOEIRA_PESADA = False              # True = parceria de zoeira: chama de mano/mermao e xinga de brincadeira quando nao entende
 SAUDAR_AO_ATIVAR = True            # depois do som do henshin, puxa assunto ("bora dialogar!")
 VOZ_NEURAL = True                 # voz natural da Microsoft (precisa de internet); False = voz do Windows
 VOZ = "pt-BR-FranciscaNeural"     # voz masculina: "pt-BR-AntonioNeural"
@@ -2608,7 +2609,7 @@ def agir(text, aberto=None):
         if r is None and len(plano) == 1 and BRAIN == "ollama" and (falando_comigo(text) or papo_recente()):
             r = conversar(text)
         if r is None:
-            falas.append("Não entendi direito o que fazer. Pode repetir?" if len(plano) == 1
+            falas.append((nao_entendi() if ZOEIRA_PESADA else "Não entendi direito o que fazer. Pode repetir?") if len(plano) == 1
                          else f"Não consegui fazer a parte de {a['acao'].replace('_', ' ')}.")
             break
         if a["acao"] == "abrir" and not pendente:
@@ -2779,6 +2780,10 @@ EXEMPLOS_PALAVRAO = [
     ("ganhei uma promoção!", "Caralho, que notícia do caralho! Deu aula! Bora comemorar hoje?"),
     ("perdi o ônibus", "Ah, porra, que vacilo do motorista! Vê no aplicativo quando passa o próximo e aproveita pra respirar."),
     ("tô com fome", "Puta merda, eu também ia amassar um podrão agora! Tem alguma coisa pronta aí ou vai pedir?"),
+]
+EXEMPLOS_ZOEIRA = [
+    ("kamen faz aquele negócio lá do bagulho", "Que negócio, sua doida? Fala direito que eu não leio mente, porra! Qual é a parada?"),
+    ("acho que vou dormir às quatro da manhã de novo", "Tá maluca, mermão? Amanhã tu vai tá um zumbi. Vai deitar, sua lerda!"),
 ]
 conversa = {"ativa": False, "modelo": None, "falas": [], "ultima": 0.0}
 conversa_lock = threading.Lock()   # ligar/desligar e trocar de modelo, um de cada vez
@@ -3295,9 +3300,26 @@ def preparar_fala(frase):
 
 def sem_vocativo_de_genero(frase):
     """Tira 'mano', 'mermao', 'brother' e 'cara' usados para chamar a pessoa (o modelo as vezes escapa)."""
+    if ZOEIRA_PESADA:
+        return frase
     frase = re.sub(r",\s*(?:mano|manos|mermão|mermao|brother|cara|véi|vei)\b(?=\s*[.!?,]|\s*$)", "", frase, flags=re.I)
     frase = re.sub(r"^(?:mano|mermão|mermao|brother|cara)\s*,\s*(\w)", lambda m: m.group(1).upper(), frase, flags=re.I)
     return frase
+
+
+RE_OFENSA_REAL = r"\b(?:retardad[ao]s?|mongoloide|macac[ao]s?|viad[ao]s?|bichas?|sapatao|traveco|vagabund[ao]s?|vai se matar|se mata)\b"
+
+
+def nao_entendi(ouvi=True):
+    """Aviso de 'nao entendi'. Com ZOEIRA_PESADA, vem com xingamento de parceria."""
+    if not ZOEIRA_PESADA:
+        return "Não entendi." if ouvi else "Não ouvi nada."
+    if not ouvi:
+        return random.choice(["Falou nada, sua maluca! Tô esperando.", "Ué, porra, cadê? Não ouvi nada.",
+                              "Mermão, tu ativou e ficou muda? Fala aí!"])
+    return random.choice(["Porra, não entendi porra nenhuma! Fala direito, sua mané.", "Caralho, mermão, tu falou grego agora? Repete aí.",
+                          "Ih, sua doida, não entendi nada. Fala de novo, mais devagar.", "Puta que pariu, não captei. Desembucha direito, mané!",
+                          "Mano, tu tá com batata na boca? Repete aí que eu não peguei."])
 
 
 RE_GROSSERIA = r"\b(?:cal[ae] (?:a|essa) boca|idiota|imbecil|burr[ao]s?|otari[ao]s?|babacas?|retardad[ao]|vai se)\b"
@@ -3342,7 +3364,7 @@ def falar_fluxo(frases):
                 frase = sem_vocativo_de_genero(clean_for_speech(frase))
                 if re.search(r"[぀-ヿ㐀-鿿가-힯Ѐ-ӿ]", frase) or not re.search(r"\w", frase):
                     continue  # o modelo as vezes escapa para outro idioma
-                if re.search(RE_GROSSERIA, normalize(frase)):
+                if re.search(RE_OFENSA_REAL if ZOEIRA_PESADA else RE_GROSSERIA, normalize(frase)):
                     print("(frase grosseira, não falada):", frase)
                     continue
                 fila.put((frase, ex.submit(preparar_fala, frase)))
@@ -3365,6 +3387,13 @@ def instrucoes_amigo(achados=None):
     if fatos:
         texto += ("\nO que você já sabe sobre a pessoa (use só quando combinar com o assunto, sem listar): "
                   + ". ".join(fatos) + ".")
+    if ZOEIRA_PESADA:
+        texto = texto.replace(" Não suponha o gênero dela: nada de mano, mermão ou cara.", "").replace(
+            "Seja sempre gentil com a pessoa: nunca xingue ela nem mande calar a boca.",
+            "Vocês são parceiras de zoeira, daquelas que se xingam de brincadeira: pode chamar ela de mano, mermão, maluca ou mané, "
+            "e quando ela falar algo sem sentido ou você não entender, xingue de brincadeira (sua mané, sua doida, sua lerda, "
+            "fala direito, porra), sempre com carinho de amiga. Ofensa de verdade, preconceito ou crueldade, nunca. "
+            "Se ela estiver triste ou mal, nada de zoeira: acolha.")
     if GIRIAS and PALAVROES:
         texto += ("\nPalavrão liberado: em mais ou menos metade das respostas solte um palavrão carioca (porra, caralho, puta merda, "
                   "puta que pariu) como interjeição ou ênfase, igual carioca falando com a melhor amiga. Nunca contra a pessoa; "
@@ -3403,7 +3432,7 @@ def conversar(text):
             quantas = 3 if achados else 2 * CONVERSA_TURNOS - 1  # fato: so a pergunta e o contexto dela
             exemplos = []
             if not achados:
-                for pergunta, resposta in EXEMPLOS_PAPO + (EXEMPLOS_PALAVRAO if PALAVROES else []):
+                for pergunta, resposta in EXEMPLOS_PAPO + (EXEMPLOS_PALAVRAO if PALAVROES else []) + (EXEMPLOS_ZOEIRA if ZOEIRA_PESADA else []):
                     exemplos += [{"role": "user", "content": pergunta}, {"role": "assistant", "content": resposta}]
             frases = frases_do_modelo([{"role": "system", "content": instrucoes_amigo(achados)}] + exemplos + falas[-quantas:],
                                       modelo, 0.2 if achados else 0.4, esperar_carga(modelo))
@@ -4373,13 +4402,13 @@ def interaction(stt, comando=None, usar_fila=False):
             pcm = record_until_silence()
         if pcm is None:
             print(f"(nada falado depois do bip; volume maximo {last_peak:.0f}, limite {SILENCE_RMS})")
-            speak("Não ouvi nada.")
+            speak(nao_entendi(False))
             return
         winsound.Beep(660, 100)  # fim da gravacao: agora esta processando
         comando = transcribe(stt, pcm)
         if not comando:
             print("(som captado, mas o Whisper não entendeu o comando)")
-            speak("Não entendi.")
+            speak(nao_entendi())
             return
     print("Você:", comando)
     reply = resolver(comando)
