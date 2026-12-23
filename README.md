@@ -100,6 +100,7 @@ Tudo fica no topo de `assistente.py`:
 | `OLLAMA_MODEL` | `qwen2.5:7b` se o PC for forte |
 | `APELIDO` | como ele te chama |
 | `GIRIAS`, `SAUDAR_AO_ATIVAR` | respostas com gírias cariocas e saudação depois do som |
+| `PALAVROES` | `True` deixa ela soltar palavrão carioca como interjeição (nunca contra você); vem `False` |
 | `CONVERSA_MODEL` | modelo usado no modo conversa |
 | `WHISPER_MODEL` | `base` (mais rápido) ou `medium` (mais preciso) |
 | `MIC_DEVICE` | número do microfone (veja `testar-microfone.bat`) |

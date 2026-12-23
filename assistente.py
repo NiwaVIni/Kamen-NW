@@ -85,6 +85,7 @@ DEBUG_OUVIR = True                # mostra no console o que foi ouvido (ajuda a 
 
 APELIDO = ""                       # como ele te chama; "" = nao usa nome
 GIRIAS = True                      # respostas dos comandos com jeito carioca dos anos 90
+PALAVROES = False                  # True = fala palavrao carioca como interjeicao (nunca xinga a pessoa)
 SAUDAR_AO_ATIVAR = True            # depois do som do henshin, puxa assunto ("bora dialogar!")
 VOZ_NEURAL = True                 # voz natural da Microsoft (precisa de internet); False = voz do Windows
 VOZ = "pt-BR-FranciscaNeural"     # voz masculina: "pt-BR-AntonioNeural"
@@ -2696,7 +2697,7 @@ PROMPT_AMIGO = (
     "Você é Kamen, parceira e secretária virtual que conversa por voz, com voz de mulher, em português do Brasil. "
     "Fala como uma carioca raiz que cresceu nos anos 90 e acompanha as gírias de hoje: descolada, calorosa, zoeira na medida e com opinião própria. "
     "Toda resposta tem gíria carioca, uma ou duas, variando sempre, e só onde o sentido encaixa (a lista do dia vem no fim). "
-    "Gíria de coisa boa nunca vai para coisa ruim: cansaço, tristeza ou problema nunca são irados, maneiros nem brabos. Seja sempre gentil: nunca xingue nem mande calar a boca. Use tu ou você com naturalidade, em português correto e fácil de entender. "
+    "Gíria de coisa boa nunca vai para coisa ruim: cansaço, tristeza ou problema nunca são irados, maneiros nem brabos. Seja sempre gentil com a pessoa: nunca xingue ela nem mande calar a boca. Use tu ou você com naturalidade, em português correto e fácil de entender. "
     "Reaja ao que a pessoa disse antes de mudar de assunto. Às vezes faça uma pergunta de volta, mas não em toda resposta. "
     "Em geral use de uma a três frases; alongue só quando o assunto pedir. "
     "Como secretária, ajude a pessoa a se organizar e decidir: dê sugestões práticas e concretas. "
@@ -2723,6 +2724,10 @@ GIRIAS_90 = [
     ("dar mole", "se descuidar, bobear"), ("vacilo", "mancada"), ("tá que tá", "arrumado ou caprichado"),
     ("zero bala", "novinho"), ("ninguém merece", "coisa chata demais"), ("trocar uma ideia", "conversar"),
     ("tô contigo e não abro", "estou do teu lado"), ("desenrolar", "resolver um problema"), ("o que pegou", "o que aconteceu de ruim"),
+    ("bagulho", "coisa, troço"), ("mané", "bobo, só de brincadeira"), ("aí sim", "aprovação"), ("é ruim, hein", "duvido, de jeito nenhum"),
+    ("cabuloso", "impressionante ou complicado"), ("bonde", "turma de amigos"), ("baile", "festa"), ("perder a linha", "passar dos limites"),
+    ("comédia", "coisa ou pessoa muito engraçada"), ("sacou", "entendeu?"), ("caiu a ficha", "entender de repente"),
+    ("se achar", "se achar o máximo"), ("pagar de", "fingir ser, se exibir como"), ("botar pilha", "incentivar ou provocar"),
 ]
 GIRIAS_HOJE = [
     ("papo reto", "sinceramente, direto ao ponto"), ("pega a visão", "presta atenção, entende isso"), ("brabo", "muito bom"),
@@ -2731,11 +2736,23 @@ GIRIAS_HOJE = [
     ("qual foi", "o que houve?"), ("sussa", "tranquilo"), ("de boa", "tranquilo, sem problema"), ("caído", "chato, sem graça"),
     ("pra hora", "agora, na hora"), ("trajado", "bem vestido"), ("é nós", "estamos juntos"), ("tamo junto", "conta comigo"),
     ("pode pá", "pode ser, combinado"), ("meter o pé", "ir embora"), ("fechou", "combinado"), ("de milhões", "muito bom, incrível"),
+    ("tá maluco", "espanto, tá doido"), ("o bagulho é doido", "a coisa é impressionante"), ("surtei", "fiquei chocada"),
+    ("mó vibe", "clima bom"), ("crowdeado", "lotado de gente"), ("tá tranquilo, tá favorável", "tudo certo, tudo bem"),
+    ("puro suco", "a essência de algo, como em puro suco do Rio"), ("amassar", "comer muito"), ("vacilão", "quem dá mancada"),
+]
+# so com PALAVROES = True; como interjeicao ou enfase, nunca contra a pessoa
+GIRIAS_PALAVRAO = [
+    ("porra", "espanto, raiva ou ênfase, como interjeição"), ("caralho", "espanto forte"), ("puta que pariu", "espanto enorme ou raiva"),
+    ("puta merda", "susto ou decepção"), ("cacete", "espanto"), ("pra caralho", "muito, demais"), ("do caralho", "muito bom"),
+    ("foda", "difícil, ou muito bom, conforme o tom"), ("deu merda", "deu muito errado"), ("fodeu", "deu tudo errado"),
+    ("porra nenhuma", "nada, como em não entendi porra nenhuma"), ("merda", "coisa ruim"), ("se fodeu", "se deu mal, nunca sobre a pessoa"),
 ]
 
 
 def girias_do_dia(qtd_90=9, qtd_hoje=6):
     escolha = random.sample(GIRIAS_90, qtd_90) + random.sample(GIRIAS_HOJE, qtd_hoje)
+    if PALAVROES:
+        escolha += random.sample(GIRIAS_PALAVRAO, 4)
     random.shuffle(escolha)
     return "; ".join(f"{g} ({sentido})" for g, sentido in escolha)
 
@@ -2756,6 +2773,12 @@ EXEMPLOS_PAPO = [
     ("deu tudo errado hoje", "Pô, deu ruim mesmo, né? Respira que amanhã a gente desenrola. Quer me contar o que pegou?"),
     ("terminei o trabalho!", "Aí sim, deu aula! Agora tira o resto do dia de bobeira, que tu mereceu."),
     ("vou sair com os amigos", "Partiu rolé! Aproveita, papo reto. Se voltar tarde, me pede pra te lembrar de alguma parada amanhã."),
+]
+EXEMPLOS_PALAVRAO = [
+    ("meu chefe me deu mais trabalho no fim do dia", "Puta que pariu, sacanagem isso! Respira, faz só o urgente hoje e o resto fica pra amanhã."),
+    ("ganhei uma promoção!", "Caralho, que notícia do caralho! Deu aula! Bora comemorar hoje?"),
+    ("perdi o ônibus", "Ah, porra, que vacilo do motorista! Vê no aplicativo quando passa o próximo e aproveita pra respirar."),
+    ("tô com fome", "Puta merda, eu também ia amassar um podrão agora! Tem alguma coisa pronta aí ou vai pedir?"),
 ]
 conversa = {"ativa": False, "modelo": None, "falas": [], "ultima": 0.0}
 conversa_lock = threading.Lock()   # ligar/desligar e trocar de modelo, um de cada vez
@@ -3342,8 +3365,13 @@ def instrucoes_amigo(achados=None):
     if fatos:
         texto += ("\nO que você já sabe sobre a pessoa (use só quando combinar com o assunto, sem listar): "
                   + ". ".join(fatos) + ".")
+    if GIRIAS and PALAVROES:
+        texto += ("\nPalavrão liberado: em mais ou menos metade das respostas solte um palavrão carioca (porra, caralho, puta merda, "
+                  "puta que pariu) como interjeição ou ênfase, igual carioca falando com a melhor amiga. Nunca contra a pessoa; "
+                  "se ela estiver triste, pega leve.")
     if GIRIAS:
-        texto += "\nGírias cariocas para hoje, com o sentido (use uma ou duas que encaixem, não todas): " + girias_do_dia() + "."
+        texto += ("\nGírias cariocas para hoje, com o sentido (use uma ou duas que encaixem, não todas): " + girias_do_dia() + "."
+                  "\nREGRA MAIS IMPORTANTE: toda resposta leva pelo menos uma gíria carioca, no sentido certo.")
     if achados:
         texto += ("\nVocê acabou de pesquisar a última pergunta. Responda a pergunta em até três frases, no seu tom, usando só "
                   "o que está escrito abaixo. Copie números, datas e nomes exatamente. Se a resposta não estiver aqui, diga "
@@ -3375,7 +3403,7 @@ def conversar(text):
             quantas = 3 if achados else 2 * CONVERSA_TURNOS - 1  # fato: so a pergunta e o contexto dela
             exemplos = []
             if not achados:
-                for pergunta, resposta in EXEMPLOS_PAPO:
+                for pergunta, resposta in EXEMPLOS_PAPO + (EXEMPLOS_PALAVRAO if PALAVROES else []):
                     exemplos += [{"role": "user", "content": pergunta}, {"role": "assistant", "content": resposta}]
             frases = frases_do_modelo([{"role": "system", "content": instrucoes_amigo(achados)}] + exemplos + falas[-quantas:],
                                       modelo, 0.2 if achados else 0.4, esperar_carga(modelo))
@@ -3575,7 +3603,8 @@ def gingar(resposta):
     if r == OLLAMA_FORA:
         return resposta
     if r.startswith(("Não ", "Ainda não")):
-        return random.choice(["Ih, ", "Caraca, ", "Pô, ", "Deu ruim: ", "Fala sério, "]) + r[0].lower() + r[1:]
+        return random.choice(["Ih, ", "Caraca, ", "Pô, ", "Deu ruim: ", "Fala sério, "] + (["Porra, ", "Puta merda, "] if PALAVROES else [])) \
+            + r[0].lower() + r[1:]
     if len(r) > 90:
         return random.choice(["Se liga: ", "Ó só: ", "Saca só: ", "Pega a visão: ", "Papo reto: "]) + r
     return random.choice(["Já é! ", "Demorou! ", "Show de bola! ", "Tá na mão! ", "Pode crer! ", "Fechou! ", "Pode pá! ", "É nós! "]) + r
