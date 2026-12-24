@@ -74,8 +74,8 @@ WAKE_WORDS = ["henshin", "renshin", "renchin", "renchim", "henchin", "henchim"] 
 STOP_WORDS = ["castoff", "kastoff", "castof", "kestoff", "questoff", "kestof"]  # encerra a sessao ("cast off" tambem)
 STOP_MATCH = 0.85                 # tolerancia da palavra de parada
 CASTOFF_FECHA_PROGRAMA = False    # False = volta ao modo de espera; True = fecha o programa
-HENSHIN_SEMPRE = True             # True = cada comando precisa de "Henshin" (faz um e volta a espera); False = sessao ate Castoff
-SESSAO_TIMEOUT_MIN = 2            # minutos sem comando de verdade para voltar a espera sozinha; None = so com Castoff
+HENSHIN_SEMPRE = False            # True = cada comando precisa de "Henshin" (faz um e volta a espera); False = sessao ate Castoff
+SESSAO_TIMEOUT_MIN = None           # minutos sem comando de verdade para voltar a espera sozinha; None = so com Castoff
 WAKE_MATCH = 0.7                  # tolerancia (0 a 1): baixe se nao reconhecer, suba se ativar a toa
 WAKE_EXATA = True                 # True = so ativa com "Henshin" exato no comeco da frase (nada de palavra parecida)
 WAKE_MODEL = "base"               # modelo leve usado para procurar a palavra de ativacao
