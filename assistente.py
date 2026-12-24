@@ -74,7 +74,7 @@ WAKE_WORDS = ["henshin", "renshin", "renchin", "renchim", "henchin", "henchim"] 
 STOP_WORDS = ["castoff", "kastoff", "castof", "kestoff", "questoff", "kestof"]  # encerra a sessao ("cast off" tambem)
 STOP_MATCH = 0.85                 # tolerancia da palavra de parada
 CASTOFF_FECHA_PROGRAMA = False    # False = volta ao modo de espera; True = fecha o programa
-SESSAO_TIMEOUT_MIN = None         # minutos sem comandos para voltar a espera; None = so com Castoff
+SESSAO_TIMEOUT_MIN = 2            # minutos sem comando de verdade para voltar a espera sozinha; None = so com Castoff
 WAKE_MATCH = 0.7                  # tolerancia (0 a 1): baixe se nao reconhecer, suba se ativar a toa
 WAKE_EXATA = True                 # True = so ativa com "Henshin" exato no comeco da frase (nada de palavra parecida)
 WAKE_MODEL = "base"               # modelo leve usado para procurar a palavra de ativacao
@@ -520,7 +520,7 @@ def fonetico(texto):
     return t
 
 
-ALUCINACOES = ["amara org", "legendas pela comunidade", "inscreva se", "obrigado por assistir"]
+ALUCINACOES = ["amara org", "legendas pela comunidade", "inscreva se", "obrigado por assistir", "vortex", "henshin net"]  # o Whisper "ouve" isso em barulho (Vortex.com.br abria sozinho)
 
 
 def texto_valido(texto):
@@ -2539,6 +2539,10 @@ def executar_acao(a, frase):
     if acao == "previsao_tempo":
         return previsao(normalize(frase))
     if acao in {"abrir", "abrir_site", "fechar", "clicar"}:
+        if not re.search(r"\b(?:" + RE_ABRIR + r"|fech\w*|encerr\w*|clic\w*|clique|aperte?a?|entr\w*|vai (?:no|na|pro|pra)|bota|coloca)\b",
+                         normalize(frase)):
+            print(f"(ação descartada: '{frase}' não pediu para abrir, fechar ou clicar)")
+            return None  # so o nome solto ('Vortex.com.br') nao abre nada
         alvo = alvo or texto
         if not alvo or not foi_falado(alvo, frase):
             print(f"(ação descartada: '{alvo}' não foi dito)")
@@ -4432,12 +4436,13 @@ def interaction(stt, comando=None, usar_fila=False):
     reply = resolver(comando)
     if not reply:
         drain_queue()  # feito em silencio (volume, pausa) ou frase ignorada
-        return
+        return False
     print("Assistente:", reply)
     global ultima_resposta
     ultima_resposta = reply
     speak(gingar(reply))
     drain_queue()
+    return True
 
 
 def start_tray():
@@ -4639,7 +4644,8 @@ def main():
                 ativo = False
                 sair_conversa()
                 status("sessão encerrada por inatividade. Aguardando a palavra de ativação...")
-                speak("Voltando para o modo de espera.")
+                if not tocar_som("castoff"):
+                    speak("Voltando para o modo de espera.")
                 drain_queue()
                 preroll.clear()
             try:
@@ -4714,8 +4720,8 @@ def main():
                         preroll.clear()
                         continue
                     if comando.strip():
-                        interaction(stt, comando=comando)
-                        ultima = time.time()
+                        if interaction(stt, comando=comando) is not False:
+                            ultima = time.time()  # barulho ignorado nao segura a sessao aberta
                         preroll.clear()
                         status("sessão ativa. Fale o próximo comando (ou diga Castoff para encerrar).")
                     continue
