@@ -74,6 +74,7 @@ WAKE_WORDS = ["henshin", "renshin", "renchin", "renchim", "henchin", "henchim"] 
 STOP_WORDS = ["castoff", "kastoff", "castof", "kestoff", "questoff", "kestof"]  # encerra a sessao ("cast off" tambem)
 STOP_MATCH = 0.85                 # tolerancia da palavra de parada
 CASTOFF_FECHA_PROGRAMA = False    # False = volta ao modo de espera; True = fecha o programa
+HENSHIN_SEMPRE = True             # True = cada comando precisa de "Henshin" (faz um e volta a espera); False = sessao ate Castoff
 SESSAO_TIMEOUT_MIN = 2            # minutos sem comando de verdade para voltar a espera sozinha; None = so com Castoff
 WAKE_MATCH = 0.7                  # tolerancia (0 a 1): baixe se nao reconhecer, suba se ativar a toa
 WAKE_EXATA = True                 # True = so ativa com "Henshin" exato no comeco da frase (nada de palavra parecida)
@@ -4626,7 +4627,8 @@ def main():
     threading.Thread(target=refresh_start_apps, daemon=True).start()
     keyboard.add_hotkey(HOTKEY, hotkey_event.set)
     start_tray()
-    status(f'Pronto. Diga "{WAKE_WORDS[0].capitalize()}" uma vez para ativar e "{STOP_WORDS[0].capitalize()}" para encerrar.')
+    status('Pronto. Diga "Henshin" antes de cada comando.' if HENSHIN_SEMPRE else
+           f'Pronto. Diga "{WAKE_WORDS[0].capitalize()}" uma vez para ativar e "{STOP_WORDS[0].capitalize()}" para encerrar.')
 
     fragmento, fragmento_t = "", 0.0  # comeco de frase cortada por uma pausa
     preroll = collections.deque(maxlen=5)  # ~0,4 s antes da fala, para nao cortar o comeco
@@ -4655,6 +4657,14 @@ def main():
             try:
                 if hotkey_event.is_set():
                     hotkey_event.clear()
+                    if HENSHIN_SEMPRE:  # atalho = um comando so, igual ao Henshin
+                        status("atalho: ouvindo um comando.")
+                        som_e_saudacao(falar=False)
+                        interaction(stt)
+                        status("Aguardando Henshin.")
+                        drain_queue()
+                        preroll.clear()
+                        continue
                     ativo = not ativo
                     if not ativo:
                         sair_conversa()
@@ -4737,6 +4747,17 @@ def main():
                     melhor = strip_wake_word(transcribe(stt, pcm, dica_apps=True))
                     if melhor:
                         resto = melhor
+                if HENSHIN_SEMPRE:  # um comando por Henshin, depois volta a espera
+                    status("Henshin: ouvindo um comando.")
+                    som_e_saudacao(falar=False)  # so o som; o bip depois dele avisa que pode falar
+                    if resto:
+                        interaction(stt, comando=resto)
+                    else:
+                        interaction(stt)  # limpa o que o microfone pegou do som, bipa e grava o comando
+                    status("Aguardando Henshin para o próximo comando.")
+                    drain_queue()
+                    preroll.clear()
+                    continue
                 ativo = True
                 ultima = time.time()
                 status("sessão ATIVA. Fale os comandos; diga Castoff para encerrar.")
