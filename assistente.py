@@ -76,6 +76,7 @@ STOP_MATCH = 0.85                 # tolerancia da palavra de parada
 CASTOFF_FECHA_PROGRAMA = False    # False = volta ao modo de espera; True = fecha o programa
 SESSAO_TIMEOUT_MIN = None         # minutos sem comandos para voltar a espera; None = so com Castoff
 WAKE_MATCH = 0.7                  # tolerancia (0 a 1): baixe se nao reconhecer, suba se ativar a toa
+WAKE_EXATA = True                 # True = so ativa com "Henshin" exato no comeco da frase (nada de palavra parecida)
 WAKE_MODEL = "base"               # modelo leve usado para procurar a palavra de ativacao
 WAKE_MAX_SECONDS = 6              # duracao maxima da frase que contem a palavra
 WAKE_END_SILENCE = 0.7            # silencio que encerra essa frase
@@ -462,9 +463,28 @@ def normalize(text):
     return re.sub(r"\s+", " ", text).strip()
 
 
+def e_henshin(palavra):
+    """A palavra e a de ativacao? Com WAKE_EXATA, so 'henshin' mesmo; sem, aceita parecidas."""
+    n = normalize(palavra).replace(" ", "")
+    if WAKE_EXATA:
+        return n == "henshin"
+    return len(n) >= 4 and any(SequenceMatcher(None, n, w).ratio() >= WAKE_MATCH for w in WAKE_WORDS)
+
+
 def strip_wake_word(text):
     """Se a frase comeca com a palavra de ativacao, devolve o que vem depois
     ('' se nao veio nada); caso contrario, devolve None."""
+    if WAKE_EXATA:
+        palavras = text.split()
+        n = [normalize(w) for w in palavras]
+        if not palavras or len(palavras) > 25 or any(x in ("castoff", "kastoff") for x in n):
+            return None  # frase comprida (video, conversa) ou o Whisper repetindo a dica "Henshin. Castoff."
+        i = 1 if len(n) > 1 and n[0] in ("ei", "oi", "kamen") else 0  # "Ei, Henshin" vale
+        if i < len(n) and e_henshin(n[i]):
+            return " ".join(palavras[i + 1:]).strip(" ,.!?")
+        if i + 1 < len(n) and n[i] == "hen" and n[i + 1] == "shin":
+            return " ".join(palavras[i + 2:]).strip(" ,.!?")
+        return None
     pairs = [(t, normalize(t)) for t in text.split()]
     pairs = [(t, n) for t, n in pairs if n]
     for i in range(min(4, len(pairs))):
@@ -482,9 +502,7 @@ def tirar_palavra_ativacao(text):
     """Com a sessao ativa: tira o "Henshin" de qualquer ponto da frase e mantem o resto.
     'Quero que pesquise e Henshin no meu computador' -> 'Quero que pesquise e no meu computador'."""
     partes = text.split()
-    sobra = [p for p in partes
-             if not (len(normalize(p)) >= 4 and any(
-                 SequenceMatcher(None, normalize(p), w).ratio() >= WAKE_MATCH for w in WAKE_WORDS))]
+    sobra = [p for p in partes if not e_henshin(p)]
     return " ".join(sobra).strip(" ,.") if len(sobra) < len(partes) else text
 
 
@@ -4525,9 +4543,21 @@ def mostrar_animacao():
             return
         comando = [exe, script, sortear_henshin() or ""]
     try:
-        subprocess.Popen(comando, creationflags=0x08000000)
+        abertura["proc"] = subprocess.Popen(comando, creationflags=0x08000000)
     except OSError as e:
         print("Não consegui abrir a animação:", e)
+
+
+abertura = {"proc": None, "fim": 0.0}
+
+
+def abertura_tocando():
+    """Enquanto a abertura toca (e 3 s depois), o que o microfone ouve e o som dela, nao a pessoa."""
+    proc = abertura["proc"]
+    if proc is not None and proc.poll() is None:
+        abertura["fim"] = time.time()
+        return True
+    return time.time() - abertura["fim"] < 3
 
 
 def carregar_whisper(nome):
@@ -4629,6 +4659,9 @@ def main():
                     drain_queue()
                     preroll.clear()
                     continue
+                if not ativo and abertura_tocando():
+                    preroll.clear()
+                    continue  # o video de abertura grita "Henshin!": isso nao ativa
                 if rms(frame) <= SILENCE_RMS:
                     preroll.append(frame)
                     continue

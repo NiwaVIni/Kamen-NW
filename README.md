@@ -112,7 +112,7 @@ Tudo fica no topo de `assistente.py`:
 
 - **Não reconhece "Henshin":**
   - Rode `testar-microfone.bat`. Ele mostra o microfone, o volume e o que o Whisper entendeu.
-  - Ajuste `SILENCE_RMS`, `MIC_DEVICE` ou `WAKE_MATCH`.
+  - Ajuste `SILENCE_RMS` ou `MIC_DEVICE`. Por padrão só "Henshin" exato ativa (`WAKE_EXATA = True`); para aceitar palavras parecidas, use `WAKE_EXATA = False` e ajuste `WAKE_MATCH`.
 - **Voz robótica:** a voz natural falhou e ele caiu na voz do Windows.
   - Rode `testar-voz.bat`.
   - Se precisar, rode `atualizar-voz.bat`.
