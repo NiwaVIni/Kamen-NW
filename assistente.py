@@ -77,6 +77,7 @@ CASTOFF_FECHA_PROGRAMA = False    # False = volta ao modo de espera; True = fech
 HENSHIN_SEMPRE = False            # True = cada comando precisa de "Henshin" (faz um e volta a espera); False = sessao ate Castoff
 SESSAO_TIMEOUT_MIN = None           # minutos sem comando de verdade para voltar a espera sozinha; None = so com Castoff
 WAKE_MATCH = 0.7                  # tolerancia (0 a 1): baixe se nao reconhecer, suba se ativar a toa
+WAKE_CONFIANCA = 0.22             # certeza minima (0 a 1) do Whisper maior de que a palavra foi mesmo "Henshin"
 WAKE_EXATA = True                 # True = so ativa com "Henshin" exato no comeco da frase (nada de palavra parecida)
 WAKE_MODEL = "base"               # modelo leve usado para procurar a palavra de ativacao
 WAKE_MAX_SECONDS = 6              # duracao maxima da frase que contem a palavra
@@ -92,7 +93,7 @@ ZOEIRA_PESADA = False              # True = parceria de zoeira: chama de mano/me
 SAUDAR_AO_ATIVAR = True            # depois do som do henshin, puxa assunto ("bora dialogar!")
 VOZ_NEURAL = True                 # voz natural da Microsoft (precisa de internet); False = voz do Windows
 VOZ = "pt-BR-FranciscaNeural"     # voz masculina: "pt-BR-AntonioNeural"
-VELOCIDADE_FALA = "+0%"           # ex.: "+10%" mais rapido, "-10%" mais devagar
+VELOCIDADE_FALA = "+8%"           # ex.: "+10%" mais rapido, "-10%" mais devagar
 ESPERA_APP = 12                   # segundos esperando um aplicativo abrir antes de escrever nele
 ESCREVER_NA_JANELA_ATIVA = True   # permite "escreva ..." na janela que estiver em foco
 CIDADE_PADRAO = ""                # cidade da previsao do tempo; "" = descobre pela internet
@@ -254,6 +255,25 @@ def transcribe(model, pcm, dica_apps=False):
         hotwords=(DICA_APPS or None) if dica_apps else None,
     )
     return " ".join(s.text for s in segments).strip()
+
+
+def confianca_henshin(model, pcm):
+    """Segunda opiniao: o modelo maior escuta de novo e diz o quanto tem certeza de que a 1a palavra e 'Henshin'.
+    A dica 'Henshin' no Whisper faz 'Enche', 'Encher', 'Ensina', 'Hashtag' virarem 'Henshin' com certeza quase zero;
+    o Henshin dito de verdade fica acima de 0,28 (medido com vozes do edge-tts)."""
+    audio = pcm.astype(np.float32) / 32768.0
+    segs, _ = model.transcribe(audio, language="pt", vad_filter=True, beam_size=1,
+                               initial_prompt=INITIAL_PROMPT, word_timestamps=True)
+    palavras = [w for sg in segs for w in (sg.words or []) if normalize(w.word)]
+    if palavras and normalize(palavras[0].word) in ("ei", "oi", "kamen"):
+        palavras = palavras[1:]
+    if not palavras:
+        return 0.0
+    if normalize(palavras[0].word) == "henshin":
+        return float(palavras[0].probability)
+    if len(palavras) > 1 and normalize(palavras[0].word) == "hen" and normalize(palavras[1].word) == "shin":
+        return float(min(palavras[0].probability, palavras[1].probability))
+    return 0.0
 
 
 def clean_for_speech(text):
@@ -3415,7 +3435,9 @@ def instrucoes_amigo(achados=None):
             "Seja sempre gentil com a pessoa: nunca xingue ela nem mande calar a boca.",
             "Vocês são parceiras de zoeira, daquelas que se xingam de brincadeira: pode chamar ela de mano, mermão, maluca ou mané, "
             "e quando ela falar algo sem sentido ou você não entender, xingue de brincadeira (sua mané, sua doida, sua lerda, "
-            "fala direito, porra), sempre com carinho de amiga. Ofensa de verdade, preconceito ou crueldade, nunca. "
+            "fala direito, porra), sempre com carinho de amiga. Xingamento é só nessa hora e só dos leves (mané, doida, lerda, maluca); "
+            "quando algo dá errado pra ela (PC travou, dia ruim), tu fica do lado dela, sem xingar nem culpar. "
+            "Ofensa de verdade, preconceito ou crueldade, nunca. "
             "Se ela estiver triste ou mal, nada de zoeira: acolha.")
     if GIRIAS and PALAVROES:
         texto += ("\nPalavrão liberado: em mais ou menos metade das respostas solte um palavrão carioca (porra, caralho, puta merda, "
@@ -3423,7 +3445,11 @@ def instrucoes_amigo(achados=None):
                   "se ela estiver triste, pega leve.")
     if GIRIAS:
         texto += ("\nGírias cariocas para hoje, com o sentido (use uma ou duas que encaixem, não todas): " + girias_do_dia() + "."
-                  "\nREGRA MAIS IMPORTANTE: toda resposta leva pelo menos uma gíria carioca, no sentido certo.")
+                  "\nREGRA MAIS IMPORTANTE: toda resposta leva pelo menos uma gíria carioca, no sentido certo."
+                  "\nFale como gente de verdade, igual áudio de WhatsApp pra melhor amiga: contrações (tô, tá, pra, cê, num), "
+                  "interjeições (ih, ó, pô, caraca, eita, aff), frases curtas e soltas, com reação antes da resposta. "
+                  "Nada de português formal nem de palavra técnica difícil. Não repita o mesmo conselho (por exemplo mandar dormir) "
+                  "se ela não falou disso agora.")
     if achados:
         texto += ("\nVocê acabou de pesquisar a última pergunta. Responda a pergunta em até três frases, no seu tom, usando só "
                   "o que está escrito abaixo. Copie números, datas e nomes exatamente. Se a resposta não estiver aqui, diga "
@@ -3647,6 +3673,40 @@ def som_e_saudacao(falar=True):
     return som or True
 
 
+# respostas prontas dos comandos reescritas do jeito que uma amiga carioca falaria ({x} = o que veio no comando)
+JEITO_CARIOCA = [
+    (r"^Abrindo o site d[oa] (.+?)\.$", ["Já é! Abrindo o site do {x} pra tu.", "Demorou! Botei o {x} na tela.",
+                                       "Pode pá, o site do {x} tá abrindo.", "Fechou, entrando no {x} agora."]),
+    (r"^Abrindo (.+?) dos seus favoritos\.$", ["Já é! Peguei o {x} nos teus favoritos.", "Demorou, {x} direto dos favoritos!"]),
+    (r"^Abrindo (.+?)\.$", ["Já é! Abrindo o {x} pra tu.", "Demorou! {X} saindo do forno.", "Pode pá, {x} tá abrindo.",
+                            "Fechou! Botei o {x} pra rodar.", "Na moral, {x} abrindo já já."]),
+    (r"^Tocando (.+?) no YouTube\.$", ["Já é! Solta o som: {x} no YouTube.", "Partiu! Botei {x} pra tocar no YouTube.",
+                                       "Demorou, {x} rolando no YouTube. Aumenta aí!"]),
+    (r"^Tocando (.+?) no Spotify\.$", ["Já é! {X} rolando no Spotify.", "Partiu som! Botei {x} no Spotify.",
+                                       "Demorou, {x} no Spotify. Curte aí!"]),
+    (r"^Fechando (.+?)\.$", ["Pode deixar, {x} meteu o pé.", "Fechou, vazei com o {x}.", "Já é, {x} fechado."]),
+    (r"^Fechando\.$", ["Pode deixar, fechei.", "Já é, meteu o pé."]),
+    (r"^Pesquisando (.+?)\.$", ["Bora ver! Pesquisando {x}.", "Já é, joguei {x} na pesquisa.", "Pode pá, tô caçando {x} aí."]),
+    (r"^Volume em (\d+) por cento\.$", ["Já é, volume no {x}.", "Fechou, deixei no {x}."]),
+    (r"^Volume no máximo\.$", ["Aumentei tudo! Estoura aí.", "Volume no talo, já é!"]),
+    (r"^Volume no mínimo\.$", ["Baixei tudo, na maciota.", "Volume lá embaixo, sussa."]),
+    (r"^Pronto, escrevi\.$", ["Já é, escrevi.", "Tá escrito, pode conferir!"]),
+    (r"^Anotado\.$", ["Anotado, tá na mão!", "Já é, guardei aqui.", "Anotadinho, pode crer."]),
+    (r"^Anotado na memória\.$", ["Guardei na cachola, pode crer!", "Já é, tá na memória."]),
+    (r"^Pronto\.$", ["Já é!", "Feito!", "Tá na mão!", "Fechou!"]),
+]
+
+
+def jeito_carioca(r):
+    """'Abrindo Spotify.' -> 'Demorou! Spotify saindo do forno.' Devolve None se nao houver modelo pronto."""
+    for padrao, opcoes in JEITO_CARIOCA:
+        m = re.match(padrao, r)
+        if m:
+            x = m.group(1) if m.groups() else ""
+            return random.choice(opcoes).format(x=x, X=x[:1].upper() + x[1:])
+    return None
+
+
 def gingar(resposta):
     """Da o jeito carioca as respostas prontas dos comandos. Perguntas e confirmacoes ficam como sao."""
     r = resposta.strip()
@@ -3654,11 +3714,23 @@ def gingar(resposta):
         return resposta
     if r == OLLAMA_FORA:
         return resposta
+    if not re.search(r"[.!?]\s+\S", r):  # frase unica: reescreve inteira
+        nova = jeito_carioca(r)
+        if nova:
+            return nova
+    elif re.match(r"^(?:Abrindo|Tocando|Fechando|Pesquisando)\b", r):  # 'Abrindo X. Procurei Y.'
+        primeira, resto = re.split(r"(?<=[.!?])\s+", r, maxsplit=1)
+        nova = jeito_carioca(primeira)
+        if nova:
+            return nova + " " + resto
     if r.startswith(("Não ", "Ainda não")):
         return random.choice(["Ih, ", "Caraca, ", "Pô, ", "Deu ruim: ", "Fala sério, "] + (["Porra, ", "Puta merda, "] if PALAVROES else [])) \
             + r[0].lower() + r[1:]
     if len(r) > 90:
         return random.choice(["Se liga: ", "Ó só: ", "Saca só: ", "Pega a visão: ", "Papo reto: "]) + r
+    if re.match(r"^(?:São|É|Está|Hoje|Amanhã|Agora|Faltam|Tem|Tá|Daqui)\b", r):  # informacao: tom de conversa, nao de comemoracao
+        frase = random.choice(["Ó, ", "Então, ", "Se liga: ", "Olha só, ", "Ó só: "]) + r[0].lower() + r[1:]
+        return frase[:-1] + random.choice([", tá ligado?", ", beleza?", "."]) if frase.endswith(".") and random.random() < 0.4 else frase
     return random.choice(["Já é! ", "Demorou! ", "Show de bola! ", "Tá na mão! ", "Pode crer! ", "Fechou! ", "Pode pá! ", "É nós! "]) + r
 
 
@@ -4743,6 +4815,12 @@ def main():
                 resto = strip_wake_word(texto)
                 if resto is None:
                     continue
+                if WAKE_EXATA:
+                    certeza = confianca_henshin(stt, pcm)
+                    if certeza < WAKE_CONFIANCA:
+                        print(f"(Henshin duvidoso, ignorado: certeza {certeza:.2f}, mínimo {WAKE_CONFIANCA})")
+                        continue
+                    print(f"(Henshin confirmado: certeza {certeza:.2f})")
                 if resto and wake_stt is not stt:  # refaz com o modelo melhor
                     melhor = strip_wake_word(transcribe(stt, pcm, dica_apps=True))
                     if melhor:
