@@ -103,6 +103,7 @@ Tudo fica no topo de `assistente.py`:
 | `PALAVROES` | `True` deixa ela soltar palavrão carioca como interjeição (nunca contra você); vem `False` |
 | `ZOEIRA_PESADA` | `True` libera mano/mermão e xingamento de brincadeira quando ela não entende (nunca preconceito); vem `False` |
 | `HENSHIN_SEMPRE` | `True` = diga "Henshin" antes de cada comando; `False` = "Henshin" abre uma sessão até "Castoff" |
+| `MIC_NOME` | parte do nome do microfone que ela sempre usa (ex.: o do seu fone); se ele sumir, ela fica surda em vez de usar outro. Vazio = microfone padrão do Windows |
 | `CONVERSA_MODEL` | modelo usado no modo conversa |
 | `WHISPER_MODEL` | `base` (mais rápido) ou `medium` (mais preciso) |
 | `MIC_DEVICE` | número do microfone (veja `testar-microfone.bat`) |

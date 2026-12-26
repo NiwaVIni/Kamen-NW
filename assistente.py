@@ -104,6 +104,7 @@ ABERTURA = "video"               # "video" = sons/abertura.mp4 (gerado por prepa
                                  # "desenho" = animacao desenhada (animacao_henshin.py, com henshin sorteado)
 VOLUME_SONS = 0.8                 # volume dos sons de ativacao (0 a 1)
 MIC_DEVICE = None                 # numero do microfone (veja testar-microfone.bat); None = padrao do Windows
+MIC_NOME = ""                 # parte do nome do microfone que ela SEMPRE usa; sem ele, fica surda (nunca usa outro). "" = usa MIC_DEVICE
 HOTKEY = "ctrl+alt+space"         # atalho alternativo para chamar o assistente
 WHISPER_MODEL = "small"           # tiny/base/small/medium (maior = mais preciso)
 SILENCE_RMS = 500                 # volume considerado "silencio"; ajuste ao seu microfone
@@ -190,6 +191,73 @@ def status(msg):
 
 def audio_callback(indata, frames, time_info, status):
     audio_q.put(indata[:, 0].copy())
+
+
+def achar_microfone():
+    """Numero do microfone escolhido em MIC_NOME (le a lista de novo: o fone pode ter sido ligado agora). None se nao achou."""
+    if not MIC_NOME:
+        return MIC_DEVICE
+    try:
+        sd._terminate()
+        sd._initialize()
+    except Exception:
+        pass
+    achados = [(i, d) for i, d in enumerate(sd.query_devices())
+               if d["max_input_channels"] > 0 and MIC_NOME.lower() in d["name"].lower()]
+    mme = [i for i, d in achados if sd.query_hostapis(d["hostapi"])["name"] == "MME"]
+    return (mme or [i for i, _ in achados] or [None])[0]
+
+
+class MicrofoneFixo:
+    """Abre so o microfone de MIC_NOME. Se ele sumir ou cair (fone desligado), fica surda e tenta de novo a cada
+    poucos segundos; nunca cai para outro microfone."""
+    def __init__(self):
+        self.stream, self.parar, self.avisou = None, threading.Event(), False
+
+    def _abrir(self):
+        dev = achar_microfone()
+        if MIC_NOME and dev is None:
+            if not self.avisou:
+                status(f'microfone "{MIC_NOME}" não encontrado: fico surda até ele voltar.')
+                self.avisou = True
+            return False
+        try:
+            self.stream = sd.InputStream(samplerate=SAMPLE_RATE, channels=1, dtype="int16", device=dev,
+                                         blocksize=FRAME, callback=audio_callback)
+            self.stream.start()
+        except Exception as e:
+            self.stream = None
+            if not self.avisou:
+                status(f"não consegui abrir o microfone ({e}); tentando de novo.")
+                self.avisou = True
+            return False
+        nome = sd.query_devices(dev)["name"] if dev is not None else "padrão do Windows"
+        status(f"ouvindo pelo microfone: {nome}")
+        self.avisou = False
+        return True
+
+    def _vigiar(self):
+        while not self.parar.wait(5):
+            if self.stream is not None and self.stream.active:
+                continue
+            if self.stream is not None:
+                try:
+                    self.stream.close()
+                except Exception:
+                    pass
+                self.stream = None
+                status("o microfone caiu; esperando ele voltar.")
+            self._abrir()
+
+    def __enter__(self):
+        self._abrir()
+        threading.Thread(target=self._vigiar, daemon=True).start()
+        return self
+
+    def __exit__(self, *erro):
+        self.parar.set()
+        if self.stream is not None:
+            self.stream.close()
 
 
 def drain_queue():
@@ -4707,10 +4775,7 @@ def main():
     ativo = False
     ultima = time.time()
     avisou = False
-    with sd.InputStream(
-        samplerate=SAMPLE_RATE, channels=1, dtype="int16", device=MIC_DEVICE,
-        blocksize=FRAME, callback=audio_callback,
-    ):
+    with MicrofoneFixo():
         while not stop_event.is_set():
             if conversa["ativa"] and time.time() - conversa["ultima"] > CONVERSA_TIMEOUT_MIN * 60:
                 sair_conversa("sem papo há um tempo")
