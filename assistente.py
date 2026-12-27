@@ -1634,6 +1634,8 @@ def comando_pesquisar(t):
     if not m or m.start() > 40:
         return None
     antes = t[:m.start()]
+    if re.search(r"\b(?:nao|não|nunca|negativo|errado)\b", antes, re.I):
+        return None  # e uma correcao, nao um pedido de pesquisa
     resto = t[m.end():].strip(" ,.?!") + " "
     navegador = browser_in(antes)
     youtube = False
@@ -1914,7 +1916,48 @@ def comando_midia(n):
         tecla("proxima")
         return ""
     if re.fullmatch(r"(?:musica anterior|volta(?:r)? a musica|anterior|faixa anterior)", n):
+        voltar_faixa(1)
+        return ""
+    return midia_flexivel(n)
+
+
+def voltar_faixa(vezes=1):
+    """A 1a tecla 'anterior' so reinicia a musica que esta tocando; a 2a, logo em
+    seguida, volta de fato para a faixa anterior."""
+    for _ in range(vezes + 1):
         tecla("anterior")
+        time.sleep(0.25)
+
+
+NUM_FAIXAS = {"uma": 1, "um": 1, "duas": 2, "dois": 2, "tres": 3, "quatro": 4, "cinco": 5}
+RE_NAO_MIDIA = re.compile(r"\b(?:abas?|guias?|paginas?|janelas?|slides?|semanas?|mes|ano|volume|filmes?|"
+                          r"capitulos?|episodios?|horas?|depois|tarde|amanha|casa|trabalho|lembr\w*)\b")
+
+
+def midia_flexivel(n):
+    """Pular/voltar musica em qualquer jeito de falar: 'passe essa musica no Spotify',
+    'pa proximo', 'volte a musica', 'volte mais uma', 'nao, to falando, passa a musica'."""
+    palavras = n.split()
+    if not palavras or len(palavras) > 16 or RE_NAO_MIDIA.search(n):
+        return None
+    tem_faixa = re.search(r"\b(?:musicas?|faixas?|som|cancao|essa|esta|ela|spotify|youtube|"
+                          r"proxim\w*|anterior|mais uma|uma|duas|tres)\b", n)
+    m_num = re.search(r"\b(uma|um|duas|dois|tres|quatro|cinco)\s+(?:musicas?|faixas?|vez(?:es)?)\b", n)
+    vezes = NUM_FAIXAS.get(m_num.group(1), 1) if m_num else 1
+    if re.search(r"\b(?:volt\w*|retorn\w*)\b", n) and re.search(r"\btoca\w*\b", n):
+        return None  # "volta a tocar" e play, ja tratado
+    if re.search(r"\b(?:anterior|volt\w*|retorn\w*)\b", n) and (tem_faixa or len(palavras) <= 2):
+        if re.search(r"\b(?:comeco|inicio|reinici\w*|do zero)\b", n):
+            tecla("anterior")  # so reinicia a atual
+        else:
+            voltar_faixa(vezes)
+        return ""
+    if re.search(r"\b(?:reinici\w*|recomec\w*)\b", n) and tem_faixa:
+        tecla("anterior")
+        return ""
+    if (re.search(r"\b(?:pass\w*|pul\w*|pule|avanc\w*|troc\w*|skip\w*|next)\b", n) and tem_faixa) \
+            or re.search(r"\bproxim\w*\b", n) or re.search(r"\bpass\w*(?: (?:ai|logo|pra mim|por favor|agora))?$", n) or re.fullmatch(r"(?:pass\w*|pul\w*|pule|next|skip)", n):
+        tecla("proxima", vezes)
         return ""
     return None
 
@@ -2644,6 +2687,9 @@ def executar_acao(a, frase):
             return fechar_app(alvo)
         return clicar_em(alvo)
     if acao == "midia":
+        r = midia_flexivel(normalize(frase))
+        if r is not None:
+            return r
         m = normalize(conteudo)
         for regex, certo in ((r"\b(?:proxim|pul|pass|avanc|seguinte)", "proxima"), (r"\b(?:anterior|volt)", "anterior"),
                              (r"\b(?:paus|par)", "pausar"), (r"\b(?:continu|toc|play|despaus)", "continuar")):
